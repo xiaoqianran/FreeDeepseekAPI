@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 /**
- * DeepSeek Web API CLI Client
- * 
- * Usage: node client.js "your prompt here"
- *        node client.js < input.txt
- * 
- * Auth is read from deepseek-auth.json (created by `npm run auth`, or the first
- * file of DEEPSEEK_AUTH_PATH). Environment variables override single fields:
+ * DeepSeek Web API 命令行客户端
+ *
+ * 用法：node client.js "你的提示词"
+ *       node client.js < input.txt
+ *
+ * Auth 从 deepseek-auth.json 读取（由 `npm run auth` 创建，或取
+ * DEEPSEEK_AUTH_PATH 中的第一个文件）。环境变量可覆盖单个字段：
  *   DEEPSEEK_TOKEN        - Auth token
- *   DEEPSEEK_HIF_DLIQ     - x-hif-dliq header
- *   DEEPSEEK_HIF_LEIM     - x-hif-leim header
- *   DEEPSEEK_COOKIE       - Cookie string
- *   DEEPSEEK_WASM_URL     - WASM solver URL
+ *   DEEPSEEK_HIF_DLIQ     - x-hif-dliq 请求头
+ *   DEEPSEEK_HIF_LEIM     - x-hif-leim 请求头
+ *   DEEPSEEK_COOKIE       - Cookie 字符串
+ *   DEEPSEEK_WASM_URL     - WASM 求解器 URL
  */
 
 const fs = require('fs');
@@ -29,18 +29,18 @@ function loadAuthFile() {
     const candidates = [
         String(process.env.DEEPSEEK_AUTH_PATH || '').split(',').map(s => s.trim()).find(Boolean),
         path.join(__dirname, 'deepseek-auth.json'),
-        // Legacy fallback for older local setups.
+        // 旧本地配置的兼容兜底。
         path.join(__dirname, 'auth.json'),
     ].filter(Boolean);
     for (const authPath of candidates) {
         try { return JSON.parse(fs.readFileSync(authPath, 'utf8')); }
-        catch (e) { /* try the next candidate */ }
+        catch (e) { /* 尝试下一个候选路径 */ }
     }
     return {};
 }
 
-// Environment variables override single fields; everything else (cookies,
-// the current WASM URL) still comes from the auth file.
+// 环境变量覆盖单个字段；其余内容（cookies、当前 WASM URL）
+// 仍来自 auth 文件。
 const AUTH_FILE = loadAuthFile();
 const CONFIG = {
     token: process.env.DEEPSEEK_TOKEN || AUTH_FILE.token || '',
@@ -51,8 +51,8 @@ const CONFIG = {
 };
 
 if (!CONFIG.token) {
-    console.error('Error: DeepSeek auth is not set. Run `npm run auth`, or provide DEEPSEEK_TOKEN/DEEPSEEK_COOKIE via env.');
-    console.error('Usage: DEEPSEEK_TOKEN=xxx DEEPSEEK_COOKIE=xxx node client.js "prompt"');
+    console.error('错误：尚未设置 DeepSeek auth。请运行 `npm run auth`，或通过环境变量提供 DEEPSEEK_TOKEN/DEEPSEEK_COOKIE。');
+    console.error('用法：DEEPSEEK_TOKEN=xxx DEEPSEEK_COOKIE=xxx node client.js "prompt"');
     process.exit(1);
 }
 
@@ -66,8 +66,8 @@ const BASE_HEADERS = {
     'Cookie': CONFIG.cookie, 'Content-Type': 'application/json',
 };
 
-// solvePOW() is imported from lib/pow (compiled-module cache + WASM-fetch timeout),
-// shared with server.js.
+// solvePOW() 从 lib/pow 导入（编译模块缓存 + WASM 拉取超时），
+// 与 server.js 共用。
 
 async function postJson(pathname, body, extraHeaders = {}) {
     const resp = await fetch(`${BASE_URL}${pathname}`, {
@@ -78,17 +78,17 @@ async function postJson(pathname, body, extraHeaders = {}) {
     });
     const text = await resp.text();
     let json = null;
-    try { json = JSON.parse(text); } catch (e) { /* reported below */ }
+    try { json = JSON.parse(text); } catch (e) { /* 在下方报告 */ }
     if (!resp.ok || !json) {
-        throw new Error(`${pathname} failed: HTTP ${resp.status} ${text.substring(0, 200)}. Run npm run doctor; if auth expired, run npm run auth.`);
+        throw new Error(`${pathname} 失败：HTTP ${resp.status} ${text.substring(0, 200)}。请运行 npm run doctor；如果 auth 已过期，请运行 npm run auth。`);
     }
     return json;
 }
 
-// Incremental parser for the DeepSeek Web SSE format: answer text arrives as
-// RESPONSE fragments (path response/fragments, then appends to
-// response/fragments/-1/content, including bare {"v": "..."} lines); older
-// streams used response/content. THINK fragments (reasoning) are not printed.
+// DeepSeek Web SSE 格式的增量解析器：回答文本以 RESPONSE 片段形式到达
+//（路径 response/fragments，随后追加到 response/fragments/-1/content，
+// 包括裸的 {"v": "..."} 行）；旧版流使用 response/content。
+// THINK 片段（推理过程）不打印。
 function createStreamParser(onText) {
     const fragments = [];
     let legacyContent = '';
@@ -111,7 +111,7 @@ function createStreamParser(onText) {
             let d;
             try { d = JSON.parse(line.slice(5).trim()); } catch (e) { return; }
             if (!d || typeof d !== 'object') return;
-            if (d.type === 'error') error = d.content || 'DeepSeek returned an error';
+            if (d.type === 'error') error = d.content || 'DeepSeek 返回了错误';
             if (d.p !== undefined) lastPath = d.p;
             if (d.v && typeof d.v === 'object' && d.v.response) {
                 if (Array.isArray(d.v.response.fragments)) {
@@ -143,12 +143,12 @@ function createStreamParser(onText) {
 async function askDeepSeek(prompt, onChunk) {
     const chalData = await postJson('/api/v0/chat/create_pow_challenge', { target_path: '/api/v0/chat/completion' });
     const challenge = chalData?.data?.biz_data?.challenge;
-    if (!challenge) throw new Error('DeepSeek returned no PoW challenge (auth expired or captcha required). Run npm run auth.');
+    if (!challenge) throw new Error('DeepSeek 未返回 PoW 挑战（auth 已过期或需要验证码）。请运行 npm run auth。');
     const answer = await solvePOW(challenge, CONFIG.wasmUrl);
 
     const sessData = await postJson('/api/v0/chat_session/create', {});
     const sessionId = sessData?.data?.biz_data?.chat_session?.id || sessData?.data?.biz_data?.id;
-    if (!sessionId) throw new Error('DeepSeek did not create a chat session. Run npm run doctor.');
+    if (!sessionId) throw new Error('DeepSeek 未能创建聊天会话。请运行 npm run doctor。');
 
     const powB64 = Buffer.from(JSON.stringify({
         algorithm: challenge.algorithm, challenge: challenge.challenge,
@@ -170,7 +170,7 @@ async function askDeepSeek(prompt, onChunk) {
     });
     if (!compResp.ok) {
         const text = await compResp.text();
-        throw new Error(`completion failed: HTTP ${compResp.status} ${text.substring(0, 200)}`);
+        throw new Error(`completion 失败：HTTP ${compResp.status} ${text.substring(0, 200)}`);
     }
 
     const parser = createStreamParser(onChunk);
@@ -190,14 +190,14 @@ async function askDeepSeek(prompt, onChunk) {
 }
 
 function readStdin() {
-    // fd 0 works on Windows too (unlike '/dev/stdin'); empty if no pipe.
+    // fd 0 在 Windows 上也能用（不像 '/dev/stdin'）；没有管道时为空。
     try { return fs.readFileSync(0, 'utf8').trim(); } catch { return ''; }
 }
 
 async function main() {
     const prompt = process.argv.slice(2).join(' ') || readStdin();
     if (!prompt) {
-        console.error('Usage: node client.js "your prompt here"');
+        console.error('用法：node client.js "你的提示词"');
         process.exit(1);
     }
 
@@ -210,10 +210,10 @@ async function main() {
 
     const outFile = path.join(os.tmpdir(), `deepseek_response_${Date.now()}.txt`);
     fs.writeFileSync(outFile, fullText.trim(), { mode: 0o600 });
-    console.error(`\n[*] Saved ${outFile}`);
+    console.error(`\n[*] 已保存 ${outFile}`);
 }
 
 main().catch(e => {
-    console.error(`\n[!] Error: ${e.message}`);
+    console.error(`\n[!] 错误：${e.message}`);
     process.exit(1);
 });

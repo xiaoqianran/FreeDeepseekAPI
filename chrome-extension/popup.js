@@ -1,11 +1,11 @@
-// DeepSeek Auth Exporter — Popup Script
+// DeepSeek 登录凭证导出 — 弹窗脚本
 
 function $(id) { return document.getElementById(id); }
 
 const WASM_URL = 'https://fe-static.deepseek.com/chat/static/sha3_wasm_bg.7b9ca65ddd.wasm';
 
 function buildAuthJson(data) {
-  // Older stored data only had the two individual cookies.
+  // 旧版存储数据只有两个单独的 cookie。
   const legacyCookie = [];
   if (data.ds_session_id) legacyCookie.push(`ds_session_id=${data.ds_session_id}`);
   if (data.smidV2) legacyCookie.push(`smidV2=${data.smidV2}`);
@@ -24,7 +24,7 @@ function getStatus(auth, data) {
     { label: 'token', ok: !!auth.token },
     { label: 'cookie', ok: auth.cookie.includes('=') },
   ];
-  // hif_* headers are optional for the proxy.
+  // hif_* 请求头对代理而言是可选的。
   return { checks, allOk: checks.every((c) => c.ok) };
 }
 
@@ -38,18 +38,18 @@ function render(data) {
 
   if (!data._lastUpdated) {
     $('status').className = 'status warn';
-    $('status').textContent = '⚠️ No credentials yet. Click "Collect from Tab" while on chat.deepseek.com';
+    $('status').textContent = '⚠️ 尚无登录凭证。在 chat.deepseek.com 页面点击“从标签页采集”';
   } else if (allOk) {
     $('status').className = 'status ok';
-    $('status').textContent = '✅ Token and cookies captured — ready to export';
+    $('status').textContent = '✅ 已捕获 token 和 cookie — 可以导出';
   } else {
     $('status').className = 'status warn';
-    $('status').textContent = `⚠️ Missing: ${missing.join(', ')}`;
+    $('status').textContent = `⚠️ 缺失：${missing.join(', ')}`;
   }
 
   $('detail').textContent = data._lastUpdated
-    ? `Last updated: ${data._lastUpdated}`
-    : 'Open chat.deepseek.com, then click Collect';
+    ? `最后更新：${data._lastUpdated}`
+    : '打开 chat.deepseek.com，然后点击“从标签页采集”';
 }
 
 function loadAuth() {
@@ -57,35 +57,35 @@ function loadAuth() {
     if (response && response.success) render(response.auth);
     else {
       $('status').className = 'status err';
-      $('status').textContent = '❌ Failed to read stored credentials';
+      $('status').textContent = '❌ 读取已存储的登录凭证失败';
     }
   });
 }
 
-// Collect button — reads cookies + localStorage from active DeepSeek tab
+// 采集按钮 — 从当前 DeepSeek 标签页读取 cookie + localStorage
 $('btnCollect').addEventListener('click', () => {
   $('status').className = 'status warn';
-  $('status').textContent = '⏳ Collecting from chat.deepseek.com...';
+  $('status').textContent = '⏳ 正在从 chat.deepseek.com 采集……';
   chrome.runtime.sendMessage({ action: 'collect' }, (response) => {
     if (response && response.success) {
       render(response.auth);
     } else {
       $('status').className = 'status err';
-      $('status').textContent = '❌ ' + (response?.error || 'Unknown error');
+      $('status').textContent = '❌ ' + (response?.error || '未知错误');
     }
   });
 });
 
-// Copy JSON button
+// 复制 JSON 按钮
 $('btnCopy').addEventListener('click', () => {
   const json = $('jsonPreview').textContent;
   navigator.clipboard.writeText(json).then(() => {
-    $('btnCopy').textContent = '✅ Copied!';
-    setTimeout(() => { $('btnCopy').textContent = '📋 Copy JSON'; }, 1500);
+    $('btnCopy').textContent = '✅ 已复制！';
+    setTimeout(() => { $('btnCopy').textContent = '📋 复制 JSON'; }, 1500);
   });
 });
 
-// Download file button
+// 下载文件按钮
 $('btnSave').addEventListener('click', () => {
   const json = $('jsonPreview').textContent;
   const blob = new Blob([json + '\n'], { type: 'application/json' });
@@ -94,11 +94,11 @@ $('btnSave').addEventListener('click', () => {
   a.href = url;
   a.download = 'deepseek-auth.json';
   a.click();
-  // Revoking synchronously can cancel the download before it starts.
+  // 同步撤销 URL 可能在下载开始前就把它取消。
   setTimeout(() => URL.revokeObjectURL(url), 10000);
-  $('btnSave').textContent = '✅ Saved!';
-  setTimeout(() => { $('btnSave').textContent = '💾 Download File'; }, 1500);
+  $('btnSave').textContent = '✅ 已保存！';
+  setTimeout(() => { $('btnSave').textContent = '💾 下载文件'; }, 1500);
 });
 
-// Initial load
+// 初始加载
 loadAuth();

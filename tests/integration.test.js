@@ -1,7 +1,7 @@
-// End-to-end tests of the proxy against a local mock of the DeepSeek Web API.
-// The mock speaks the same endpoints and SSE fragment format as
-// chat.deepseek.com, so whole request flows (sessions, retries, tool calls,
-// account failover) run without network access or real credentials.
+// 针对 DeepSeek Web API 本地 mock 的代理端到端测试。
+// 该 mock 使用与 chat.deepseek.com 相同的 endpoint 和 SSE 片段格式，
+// 因此完整的请求流程（会话、重试、工具调用、
+// 账号故障转移）无需网络访问或真实凭证即可运行。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
@@ -56,7 +56,7 @@ function startMockDeepSeek() {
         res.write('{"code":');
         state.openStreams.add(res);
         res.on('close', () => state.openStreams.delete(res));
-        return; // never finish the error body
+        return; // 永不结束错误响应体
       }
       if (plan.status && plan.status !== 200) {
         res.writeHead(plan.status, { 'Content-Type': 'application/json' });
@@ -80,7 +80,7 @@ function startMockDeepSeek() {
       }
       const pieces = plan.chunks || [plan.text ?? ''];
       send({ p: 'response/fragments', o: 'APPEND', v: [{ type: 'RESPONSE', content: pieces[0] }] });
-      if (plan.stall) return; // keep the stream open without sending anything
+      if (plan.stall) return; // 保持流打开但不发送任何内容
       for (const piece of pieces.slice(1)) {
         if (plan.gapMs) await sleep(plan.gapMs);
         send({ p: 'response/fragments/-1/content', o: 'APPEND', v: piece });
@@ -118,7 +118,7 @@ test.before(async () => {
   process.env.DEEPSEEK_FETCH_TIMEOUT_MS = '1000';
   process.env.DEEPSEEK_STREAM_IDLE_TIMEOUT_MS = '1500';
   process.env.DEEPSEEK_STREAM_KEEPALIVE_MS = '1000';
-  // The real solver needs DeepSeek's WASM; the mock accepts any answer.
+  // 真实求解器需要 DeepSeek 的 WASM；mock 接受任意答案。
   require('../lib/pow').solvePOW = async () => 1;
   internals = require('../server.js').__test;
   proxy = internals.server;
@@ -161,8 +161,8 @@ async function chat(body, headers = {}) {
   return { status: response.status, json, text, headers: response.headers };
 }
 
-test('multi-turn tool loop sends only new messages to the reused DeepSeek chat (#23, #30)', async () => {
-  // Raw Windows backslashes, exactly as DeepSeek produced them in issue #30.
+test('多轮工具循环只向复用的 DeepSeek 聊天发送新消息（#23、#30）', async () => {
+  // 原始的 Windows 反斜杠，与 DeepSeek 在 issue #30 中产生的一模一样。
   mock.state.respond = (body, auth, n) => (n === 1
     ? { text: '{"tool_call":{"name":"read_file","arguments":{"path":"C:\\git\\dsh-local-llm\\src\\index.ts"}}}' }
     : { text: 'Done 😀' });
@@ -196,7 +196,7 @@ test('multi-turn tool loop sends only new messages to the reused DeepSeek chat (
   assert.match(secondUpstream.prompt, /\[Tool reminder\] Available tools: read_file/);
   assert.notEqual(mock.state.completions[0].pow, undefined);
 
-  // The client rewrote its history (e.g. its own compaction): start over.
+  // 客户端重写了它的历史（例如它自己的压缩）：重新开始。
   const third = await chat({ model: 'deepseek-chat', user: 'loop', tools: [READ_FILE_TOOL], messages: [system, { role: 'user', content: 'Summary of earlier work' }, { role: 'assistant', content: 'ok' }, { role: 'user', content: 'next' }] });
   assert.equal(third.status, 200, third.text);
   const thirdUpstream = mock.state.completions[2].body;
@@ -206,7 +206,7 @@ test('multi-turn tool loop sends only new messages to the reused DeepSeek chat (
   assert.match(thirdUpstream.prompt, /Summary of earlier work/);
 });
 
-test('clients that send only the latest message keep using the same DeepSeek chat', async () => {
+test('只发送最新消息的客户端继续使用同一个 DeepSeek 聊天', async () => {
   const first = await chat({ model: 'deepseek-chat', user: 'stateless', messages: [{ role: 'user', content: 'My name is Ann' }] });
   assert.equal(first.status, 200, first.text);
   const second = await chat({ model: 'deepseek-chat', user: 'stateless', messages: [{ role: 'user', content: 'What is my name?' }] });
@@ -217,7 +217,7 @@ test('clients that send only the latest message keep using the same DeepSeek cha
   assert.equal(b.prompt, 'User: What is my name?');
 });
 
-test('concurrent requests of one agent never share a DeepSeek chat', async () => {
+test('同一 agent 的并发请求永远不会共享一个 DeepSeek 聊天', async () => {
   mock.state.respond = async (body) => {
     if (body.prompt.includes('conversation A')) {
       await sleep(400);
@@ -237,7 +237,7 @@ test('concurrent requests of one agent never share a DeepSeek chat', async () =>
   const chatB = mock.state.completions.find(c => c.body.prompt.includes('conversation B')).body.chat_session_id;
   assert.notEqual(chatA, chatB);
 
-  // The agent's own chat still belongs to conversation A.
+  // agent 自己的聊天仍属于对话 A。
   const followUp = await chat({ model: 'deepseek-chat', user: 'shared', messages: [...convA, { role: 'assistant', content: 'answer A' }, { role: 'user', content: 'and then?' }] });
   assert.equal(followUp.status, 200, followUp.text);
   const last = mock.state.completions.at(-1).body;
@@ -245,7 +245,7 @@ test('concurrent requests of one agent never share a DeepSeek chat', async () =>
   assert.equal(last.prompt, 'User: and then?');
 });
 
-test('legacy Expert/V4 Pro aliases run on the unified Web model with DeepThink (#31)', async () => {
+test('旧版 Expert/V4 Pro 别名在统一 Web 模型上以 DeepThink 运行（#31）', async () => {
   mock.state.respond = () => ({ thinking: 'pondering', text: 'expert answer' });
   for (const model of ['deepseek-expert', 'deepseek-v4-pro']) {
     const res = await chat({ model, user: `alias-${model}`, messages: [{ role: 'user', content: 'hi' }] });
@@ -264,7 +264,7 @@ test('legacy Expert/V4 Pro aliases run on the unified Web model with DeepThink (
   assert.equal(ids.includes('deepseek-vision'), internals.imageUploadEnabled());
 });
 
-test('long generations outlive the connect timeout, stalled streams time out', async () => {
+test('长时间生成超过连接超时仍继续，停滞的流则超时', async () => {
   mock.state.respond = () => ({ chunks: ['a', 'b', 'c', 'd', 'e', 'f', 'g'], gapMs: 300 });
   const slow = await chat({ model: 'deepseek-chat', user: 'slow', messages: [{ role: 'user', content: 'take your time' }] });
   assert.equal(slow.status, 200, slow.text);
@@ -278,9 +278,9 @@ test('long generations outlive the connect timeout, stalled streams time out', a
   assert.ok(Date.now() - started < 5000);
 });
 
-test('request bodies are decoded as UTF-8 even when a character is split across chunks', async () => {
+test('即使字符被拆到不同块中，请求体仍按 UTF-8 解码', async () => {
   const payload = Buffer.from(JSON.stringify({ model: 'deepseek-chat', user: 'utf8', messages: [{ role: 'user', content: 'Привет, мир' }] }), 'utf8');
-  const splitAt = payload.indexOf(Buffer.from('р', 'utf8')) + 1; // inside a 2-byte character
+  const splitAt = payload.indexOf(Buffer.from('р', 'utf8')) + 1; // 位于一个 2 字节字符内部
   const status = await new Promise((resolve, reject) => {
     const req = http.request(`${proxyUrl}/v1/chat/completions`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': payload.length } }, res => {
       res.resume();
@@ -294,8 +294,8 @@ test('request bodies are decoded as UTF-8 even when a character is split across 
   assert.match(mock.state.completions.at(-1).body.prompt, /Привет, мир/);
 });
 
-test('a throttled account fails over to the next ready account', async () => {
-  // Pin the agent's chat to account_1 first (sessions stick to their account).
+test('被限流的账号故障转移到下一个就绪账号', async () => {
+  // 先把 agent 的聊天固定到 account_1（会话粘住其账号）。
   const pinned = await chat({ model: 'deepseek-chat', user: 'failover', messages: [{ role: 'user', content: 'warm up' }] });
   assert.equal(pinned.status, 200, pinned.text);
   internals.accounts.push({
@@ -316,7 +316,7 @@ test('a throttled account fails over to the next ready account', async () => {
   assert.ok(internals.accounts[0].cooldownUntil > Date.now());
   assert.equal(mock.state.completions.at(-1).auth, 'Bearer two');
 
-  // With no other account left, the client gets a proper 429.
+  // 没有其他账号可用时，客户端得到一个正规的 429。
   internals.accounts.splice(1);
   internals.accounts[0].cooldownUntil = 0;
   internals.sessions.clear();
@@ -325,7 +325,7 @@ test('a throttled account fails over to the next ready account', async () => {
   assert.ok(limited.headers.get('retry-after'));
 });
 
-test('in-stream context-too-long errors are retried with a fresh chat', async () => {
+test('流内上下文过长错误用新聊天重试', async () => {
   mock.state.respond = (body, auth, n) => (n === 1
     ? { error: 'Содержание слишком длинное. Сократите его и попробуйте снова.' }
     : { text: 'recovered' });
@@ -336,7 +336,7 @@ test('in-stream context-too-long errors are retried with a fresh chat', async ()
   assert.notEqual(a.chat_session_id, b.chat_session_id);
 });
 
-test('malformed requests get 400 instead of a generic server error', async () => {
+test('格式错误的请求得到 400，而不是通用服务器错误', async () => {
   const badJson = await chat('{"model":');
   assert.equal(badJson.status, 400);
   assert.equal(badJson.json.error.type, 'invalid_request_error');
@@ -346,7 +346,7 @@ test('malformed requests get 400 instead of a generic server error', async () =>
   assert.equal(mock.state.completions.length, 0);
 });
 
-test('streamed tool calls carry an index and plain answers keep emoji', async () => {
+test('流式工具调用带有 index，普通回答保留 emoji', async () => {
   mock.state.respond = () => ({ text: '{"tool_call":{"name":"read_file","arguments":{"path":"/tmp/a"}}}' });
   const streamed = await chat({ model: 'deepseek-chat', user: 'stream', stream: true, tools: [READ_FILE_TOOL], messages: [{ role: 'user', content: 'read' }] });
   assert.equal(streamed.status, 200);
@@ -358,7 +358,7 @@ test('streamed tool calls carry an index and plain answers keep emoji', async ()
   assert.match(streamed.text, /data: \[DONE\]\n\n$/);
 });
 
-test('a stalled upstream error body times out and releases the agent session', async () => {
+test('停滞的上游错误响应体超时并释放 agent 会话', async () => {
   mock.state.respond = () => ({ status: 500, stallBody: true });
   const started = Date.now();
   const res = await chat({ model: 'deepseek-chat', user: 'stalled-error', messages: [{ role: 'user', content: 'x' }] });
@@ -367,14 +367,14 @@ test('a stalled upstream error body times out and releases the agent session', a
   assert.equal(internals.sessions.get('stalled-error').busy, false);
 });
 
-test('a throttled turn keeps the remote chat for the next request', async () => {
+test('被限流的一轮为下一个请求保留远程聊天', async () => {
   const first = await chat({ model: 'deepseek-chat', user: 'keep-chat', messages: [{ role: 'user', content: 'My name is Ann' }] });
   assert.equal(first.status, 200, first.text);
   const chatId = mock.state.completions.at(-1).body.chat_session_id;
   mock.state.respond = () => ({ status: 400, errorBody: JSON.stringify({ msg: 'Слишком частые сообщения. Повторите попытку позже.' }) });
   const throttled = await chat({ model: 'deepseek-chat', user: 'keep-chat', messages: [{ role: 'user', content: 'hi again' }] });
   assert.equal(throttled.status, 429, throttled.text);
-  // An immediate retry during the cooldown is refused without dropping the chat.
+  // 冷却期间的立即重试被拒绝，且不丢弃聊天。
   const duringCooldown = await chat({ model: 'deepseek-chat', user: 'keep-chat', messages: [{ role: 'user', content: 'hi again' }] });
   assert.equal(duringCooldown.status, 429, duringCooldown.text);
   internals.accounts[0].cooldownUntil = 0;
@@ -384,18 +384,18 @@ test('a throttled turn keeps the remote chat for the next request', async () => 
   assert.equal(mock.state.completions.at(-1).body.chat_session_id, chatId);
 });
 
-test('Russian SSE throttle returns 429, cools down the account, then recovers after cooldown', async () => {
+test('俄语 SSE 限流返回 429、冷却账号，冷却后恢复', async () => {
   mock.state.respond = () => ({ error: 'Слишком частые сообщения. Повторите попытку позже.' });
   const throttled = await chat({ model: 'deepseek-chat', user: 'russian-sse-throttle', messages: [{ role: 'user', content: 'first' }] });
   assert.equal(throttled.status, 429, throttled.text);
   assert.equal(throttled.json.error.type, 'rate_limit_error');
   assert.ok(throttled.headers.get('retry-after'));
-  assert.equal(mock.state.completions.length, 1, 'the throttle response must not trigger an upstream retry');
+  assert.equal(mock.state.completions.length, 1, '限流响应不得触发上游重试');
   assert.ok(internals.accounts[0].cooldownUntil > Date.now());
 
   const duringCooldown = await chat({ model: 'deepseek-chat', user: 'russian-sse-throttle', messages: [{ role: 'user', content: 'first' }] });
   assert.equal(duringCooldown.status, 429, duringCooldown.text);
-  assert.equal(mock.state.completions.length, 1, 'a client retry during cooldown must not reach DeepSeek');
+  assert.equal(mock.state.completions.length, 1, '冷却期间的客户端重试不得到达 DeepSeek');
 
   internals.accounts[0].cooldownUntil = Date.now() - 1;
   mock.state.respond = () => ({ text: 'recovered' });
@@ -405,7 +405,7 @@ test('Russian SSE throttle returns 429, cools down the account, then recovers af
   assert.equal(mock.state.completions.length, 2);
 });
 
-test('ordinary Russian assistant text is not classified as throttling', async () => {
+test('普通俄语助手文本不会被分类为限流', async () => {
   const phrase = 'Слишком частые сообщения. Повторите попытку позже.';
   mock.state.respond = () => ({ text: phrase });
   const res = await chat({ model: 'deepseek-chat', user: 'russian-throttle-text', messages: [{ role: 'user', content: 'quote this' }] });
@@ -414,7 +414,7 @@ test('ordinary Russian assistant text is not classified as throttling', async ()
   assert.equal(internals.accounts[0].cooldownUntil, 0);
 });
 
-test('Russian SSE throttle after reasoning begins is an in-stream rate-limit error', async () => {
+test('推理开始后的俄语 SSE 限流是流内限流错误', async () => {
   mock.state.respond = () => ({ thinking: 'checking the request', error: 'Слишком частые сообщения. Повторите попытку позже.' });
   const result = await timedStream('/v1/chat/completions', { model: 'deepseek-reasoner', stream: true, user: 'russian-think-throttle', messages: [{ role: 'user', content: 'try this' }] });
   assert.equal(result.status, 200);
@@ -425,11 +425,11 @@ test('Russian SSE throttle after reasoning begins is an in-stream rate-limit err
   assert.equal(error.code, 429);
   assert.equal(error.type, 'rate_limit_error');
   assert.match(result.raw, /data: \[DONE\]\n\n$/);
-  assert.equal(mock.state.completions.length, 1, 'thinking before the error must not trigger a retry');
+  assert.equal(mock.state.completions.length, 1, '错误之前的思考不得触发重试');
   assert.ok(internals.accounts[0].cooldownUntil > Date.now());
 });
 
-test('a late Russian SSE throttle after partial text emits an error and cools down the account', async () => {
+test('部分文本之后的迟到俄语 SSE 限流发出错误并冷却账号', async () => {
   mock.state.respond = () => ({
     text: 'partial answer',
     errorAfterResponse: 'Слишком частые сообщения. Повторите попытку позже.',
@@ -445,7 +445,7 @@ test('a late Russian SSE throttle after partial text emits an error and cools do
   assert.equal(error.type, 'rate_limit_error');
   assert.doesNotMatch(result.raw, /"finish_reason":"stop"/);
   assert.match(result.raw, /data: \[DONE\]\n\n$/);
-  assert.equal(mock.state.completions.length, 1, 'the late error must not trigger another upstream completion');
+  assert.equal(mock.state.completions.length, 1, '迟到的错误不得触发另一次上游补全');
   assert.ok(internals.accounts[0].cooldownUntil > Date.now());
 
   internals.accounts[0].cooldownUntil = 0;
@@ -457,7 +457,7 @@ test('a late Russian SSE throttle after partial text emits an error and cools do
   assert.ok(internals.accounts[0].cooldownUntil > Date.now());
 });
 
-test('late throttle does not fail over and same-transcript retry starts a fresh chat after cooldown', async () => {
+test('迟到限流不做故障转移，冷却后同一记录的重试开启新聊天', async () => {
   internals.accounts.push({
     id: 'account_2',
     file: 'mock-2.json',
@@ -478,13 +478,13 @@ test('late throttle does not fail over and same-transcript retry starts a fresh 
   const errorEvent = throttled.events.find(e => /"error":/.test(e.part));
   assert.ok(errorEvent, throttled.raw);
   assert.equal(JSON.parse(errorEvent.part.slice(6)).error.type, 'rate_limit_error');
-  assert.equal(mock.state.completions.length, 1, 'the late throttle must not replay on another account');
+  assert.equal(mock.state.completions.length, 1, '迟到的限流不得在另一个账号上重放');
   const failedAuth = mock.state.completions[0].auth;
   assert.ok(['Bearer one', 'Bearer two'].includes(failedAuth));
   const failedIndex = failedAuth === 'Bearer one' ? 0 : 1;
   const readyIndex = 1 - failedIndex;
   assert.ok(internals.accounts[failedIndex].cooldownUntil > Date.now());
-  assert.equal(internals.accounts[readyIndex].cooldownUntil, 0, 'the ready account must not be cooled or used for failover');
+  assert.equal(internals.accounts[readyIndex].cooldownUntil, 0, '就绪账号不得被冷却或用于故障转移');
   const failedChatId = mock.state.completions[0].body.chat_session_id;
 
   internals.accounts[failedIndex].cooldownUntil = Date.now() - 1;
@@ -499,7 +499,7 @@ test('late throttle does not fail over and same-transcript retry starts a fresh 
   assert.equal(internals.accounts[readyIndex].cooldownUntil, 0);
 });
 
-test('a rate-limit error on an empty continuation fails instead of returning earlier partial text', async () => {
+test('空续写上的限流错误直接失败，而不是返回较早的部分文本', async () => {
   mock.state.respond = (body, auth, n) => (n === 1
     ? { text: 'partial answer', finalStatus: 'INCOMPLETE' }
     : { error: 'Слишком частые сообщения. Повторите попытку позже.' });
@@ -512,11 +512,11 @@ test('a rate-limit error on an empty continuation fails instead of returning ear
   assert.equal(error.code, 429);
   assert.equal(error.type, 'rate_limit_error');
   assert.doesNotMatch(result.raw, /"finish_reason":"length"/);
-  assert.equal(mock.state.completions.length, 2, 'the continuation throttle must not trigger another completion');
+  assert.equal(mock.state.completions.length, 2, '续写限流不得触发另一次补全');
   assert.ok(internals.accounts[0].cooldownUntil > Date.now());
 });
 
-test('a throttled continuation clears its remote chat before a same-transcript retry', async () => {
+test('被限流的续写在同一记录重试前清除其远程聊天', async () => {
   const request = { model: 'deepseek-chat', user: 'continuation-throttle-retry', messages: [{ role: 'user', content: 'same continuation transcript' }] };
   mock.state.respond = (body, auth, n) => (n === 1
     ? { text: 'partial answer', finalStatus: 'INCOMPLETE' }
@@ -538,13 +538,13 @@ test('a throttled continuation clears its remote chat before a same-transcript r
   assert.equal(mock.state.completions[2].body.parent_message_id, null);
 });
 
-test('latest-only clients keep their chat for tool results and changing system prompts', async () => {
+test('只发最新消息的客户端为工具结果和变化的系统提示词保留聊天', async () => {
   mock.state.respond = (body, auth, n) => (n === 1
     ? { text: '{"tool_call":{"name":"read_file","arguments":{"path":"/a"}}}' }
     : { text: 'done' });
   const first = await chat({ model: 'deepseek-chat', user: 'latest-only', tools: [READ_FILE_TOOL], messages: [{ role: 'system', content: 'time 10:00' }, { role: 'user', content: 'read /a' }] });
   const call = first.json.choices[0].message.tool_calls[0];
-  // Only the tool result, as Responses clients with previous_response_id send it.
+  // 只有工具结果，如带 previous_response_id 的 Responses 客户端所发送的那样。
   const second = await chat({ model: 'deepseek-chat', user: 'latest-only', tools: [READ_FILE_TOOL], messages: [{ role: 'system', content: 'time 10:01' }, { role: 'tool', tool_call_id: call.id, content: 'A CONTENT' }] });
   assert.equal(second.status, 200, second.text);
   const [a, b] = mock.state.completions.map(c => c.body);
@@ -553,12 +553,12 @@ test('latest-only clients keep their chat for tool results and changing system p
   assert.match(b.prompt, /\[Tool Result\]\nA CONTENT/);
 });
 
-test('a client that disconnects mid-request stops further upstream calls', async () => {
+test('请求中途断开的客户端停止后续上游调用', async () => {
   let calls = 0;
   mock.state.respond = async () => {
     calls++;
     await sleep(300);
-    return { text: '' }; // empty answers would normally trigger retries
+    return { text: '' }; // 空回答通常会触发重试
   };
   const controller = new AbortController();
   const pending = fetch(`${proxyUrl}/v1/chat/completions`, {
@@ -575,15 +575,15 @@ test('a client that disconnects mid-request stops further upstream calls', async
   assert.equal(internals.sessions.get('gone').busy, false);
 });
 
-test('a fresh chat whose first request failed still gets the recovery history', async () => {
+test('首个请求失败的新聊天仍能拿到恢复历史', async () => {
   const first = await chat({ model: 'deepseek-chat', user: 'recover', messages: [{ role: 'user', content: 'My name is Ann' }] });
   assert.equal(first.status, 200, first.text);
   await fetch(`${proxyUrl}/reset-session?agent=recover`, { method: 'POST' });
-  // The new chat is created, then the PoW request fails before any completion.
+  // 新聊天已创建，然后 PoW 请求在任何补全之前失败。
   mock.state.powFailures = 1;
   const failed = await chat({ model: 'deepseek-chat', user: 'recover', messages: [{ role: 'user', content: 'Still there?' }] });
   assert.ok(failed.status >= 400, failed.text);
-  assert.ok(internals.sessions.get('recover').id, 'the empty chat is kept');
+  assert.ok(internals.sessions.get('recover').id, '空聊天被保留');
   mock.state.respond = () => ({ text: 'Ann' });
   const next = await chat({ model: 'deepseek-chat', user: 'recover', messages: [{ role: 'user', content: 'What is my name?' }] });
   assert.equal(next.status, 200, next.text);
@@ -593,7 +593,7 @@ test('a fresh chat whose first request failed still gets the recovery history', 
   assert.match(prompt, /What is my name\?/);
 });
 
-// Reads an SSE response and records when each data line arrived.
+// 读取 SSE 响应并记录每行 data 到达的时间。
 async function timedStream(path, body) {
   const started = Date.now();
   const response = await fetch(`${proxyUrl}${path}`, {
@@ -616,7 +616,7 @@ async function timedStream(path, body) {
   return { status: response.status, events, raw, total: Date.now() - started };
 }
 
-test('plain answers stream to the client while DeepSeek is still generating', async () => {
+test('普通回答在 DeepSeek 仍在生成时就流式发给客户端', async () => {
   mock.state.respond = () => ({ thinking: 'thinking first', chunks: ['Hello', ' streaming', ' world', ' 😀', '!', ' bye'], gapMs: 250 });
   const cases = [
     { path: '/v1/chat/completions', body: { model: 'deepseek-reasoner', stream: true, messages: [{ role: 'user', content: 'hi' }] }, isText: p => /"content":"Hello/.test(p) },
@@ -634,14 +634,14 @@ test('plain answers stream to the client while DeepSeek is still generating', as
     assert.match(result.raw, /thinking first/, c.path);
     assert.match(result.raw, /😀/, c.path);
   }
-  // The streamed pieces add up to the full answer.
+  // 流式片段拼起来就是完整回答。
   const openai = await timedStream('/v1/chat/completions', { model: 'deepseek-chat', stream: true, user: 'live-sum', messages: [{ role: 'user', content: 'hi' }] });
   const text = openai.events.filter(e => e.part.startsWith('data: {')).map(e => JSON.parse(e.part.slice(6)).choices[0].delta.content || '').join('');
   assert.equal(text, 'Hello streaming world 😀! bye');
   assert.match(openai.raw, /data: \[DONE\]\n\n$/);
 });
 
-test('slow tool turns send keep-alives and still return a clean tool call', async () => {
+test('缓慢的工具轮次发送 keep-alive 且仍返回干净的工具调用', async () => {
   mock.state.respond = () => ({ chunks: ['{"tool_call":', '{"name":"read_file",', '"arguments":', '{"path":"/tmp/k"}}}', '', ''], gapMs: 400 });
   const result = await timedStream('/v1/chat/completions', { model: 'deepseek-chat', stream: true, user: 'keepalive', tools: [READ_FILE_TOOL], messages: [{ role: 'user', content: 'read' }] });
   assert.equal(result.status, 200);
@@ -652,7 +652,7 @@ test('slow tool turns send keep-alives and still return a clean tool call', asyn
   assert.deepEqual(JSON.parse(toolDelta.function.arguments), { path: '/tmp/k' });
 });
 
-test('a failure after streaming started is reported inside the stream', async () => {
+test('流式开始后的失败在流内报告', async () => {
   mock.state.respond = () => ({ text: 'partial answer', stall: true });
   const result = await timedStream('/v1/chat/completions', { model: 'deepseek-chat', stream: true, user: 'stream-fail', messages: [{ role: 'user', content: 'hi' }] });
   assert.equal(result.status, 200);
@@ -663,7 +663,7 @@ test('a failure after streaming started is reported inside the stream', async ()
   assert.match(result.raw, /data: \[DONE\]\n\n$/);
   assert.equal(internals.sessions.get('stream-fail').busy, false);
 
-  // Before anything was streamed, failures keep their HTTP status.
+  // 在任何内容流式发出之前，失败保留其 HTTP 状态。
   mock.state.respond = () => ({ status: 400, errorBody: JSON.stringify({ msg: 'Too many messages in a short period' }) });
   const limited = await timedStream('/v1/chat/completions', { model: 'deepseek-chat', stream: true, user: 'stream-429', messages: [{ role: 'user', content: 'hi' }] });
   assert.equal(limited.status, 429);
@@ -674,14 +674,14 @@ function streamedOpenAIText(raw) {
     .map(c => c.choices?.[0]?.delta?.content || '').join('');
 }
 
-test('whitespace from an empty first attempt is not duplicated into the streamed retry', async () => {
+test('空的首次尝试留下的空白不会重复进入流式重试', async () => {
   mock.state.respond = (body, auth, n) => (n === 1 ? { text: '\n' } : { text: '\nHello world' });
   const result = await timedStream('/v1/chat/completions', { model: 'deepseek-chat', stream: true, user: 'ws-retry', messages: [{ role: 'user', content: 'hi' }] });
   assert.equal(result.status, 200);
   assert.equal(streamedOpenAIText(result.raw), '\nHello world');
 });
 
-test('a rejected continuation is never streamed to the client', async () => {
+test('被拒绝的续写永远不会流式发给客户端', async () => {
   mock.state.respond = (body, auth, n) => (n === 1
     ? { text: 'Part one. ', finalStatus: 'INCOMPLETE' }
     : { text: 'I am an AI assistant and cannot continue.' });
@@ -692,9 +692,9 @@ test('a rejected continuation is never streamed to the client', async () => {
   assert.equal(last.choices[0].finish_reason, 'length');
 });
 
-test('a failed continuation that opened a new chat does not strand the session', async () => {
-  // A huge first answer pushes the chat over DEEPSEEK_MAX_SESSION_CHARS, so the
-  // continuation starts a new chat, whose completion then fails.
+test('开启了新聊天的失败续写不会让会话悬空', async () => {
+  // 一个巨大的首个回答把聊天推过 DEEPSEEK_MAX_SESSION_CHARS，因此
+  // 续写开启新聊天，而其补全随后失败。
   mock.state.respond = (body, auth, n) => {
     if (n === 1) return { text: 'x'.repeat(250000), finalStatus: 'INCOMPLETE' };
     if (n === 2) return { status: 502, errorBody: '{"msg":"bad gateway"}' };
@@ -710,7 +710,7 @@ test('a failed continuation that opened a new chat does not strand the session',
   assert.match(prompt, /secret word is kiwi/);
 });
 
-test('Responses response.completed lists exactly the streamed items', async () => {
+test('Responses 的 response.completed 恰好列出已流式发送的条目', async () => {
   mock.state.respond = (body, auth, n) => (n === 1 ? { thinking: 'first thoughts', text: '' } : { text: 'Answer' });
   const result = await timedStream('/v1/responses', { model: 'deepseek-reasoner', stream: true, user: 'resp-items', input: 'hi' });
   assert.equal(result.status, 200);

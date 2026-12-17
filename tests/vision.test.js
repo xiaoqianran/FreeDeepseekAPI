@@ -1,6 +1,6 @@
-// Image upload (DEEPSEEK_IMAGE_UPLOAD=1) against a local mock of the DeepSeek
-// Web file API: PoW for the upload path, multipart upload, status polling and
-// ref_file_ids on the completion.
+// 图片上传（DEEPSEEK_IMAGE_UPLOAD=1），针对 DeepSeek Web 文件 API 的
+// 本地 mock：上传路径的 PoW、multipart 上传、状态轮询，以及
+// 补全上的 ref_file_ids。
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
@@ -91,7 +91,7 @@ async function post(path, body) {
   return { status: response.status, json, text };
 }
 
-test('OpenAI image_url data URLs are uploaded and referenced by ref_file_ids', async () => {
+test('OpenAI image_url 的 data URL 被上传并以 ref_file_ids 引用', async () => {
   mock.state.fileStatus = (id, polls) => (polls < 2 ? 'PENDING' : 'SUCCESS');
   const res = await post('/v1/chat/completions', {
     model: 'deepseek-vision', user: 'vision-openai',
@@ -102,15 +102,15 @@ test('OpenAI image_url data URLs are uploaded and referenced by ref_file_ids', a
   assert.deepEqual(mock.state.pows, ['/api/v0/file/upload_file', '/api/v0/chat/completion']);
   assert.equal(mock.state.uploads.length, 1);
   assert.match(mock.state.uploads[0].contentType, /^multipart\/form-data; boundary=/);
-  assert.ok(mock.state.uploads[0].body.includes(PNG), 'the image bytes are uploaded');
-  assert.ok(mock.state.polls >= 2, 'status is polled until SUCCESS');
+  assert.ok(mock.state.uploads[0].body.includes(PNG), '图片字节被上传');
+  assert.ok(mock.state.polls >= 2, '轮询状态直到 SUCCESS');
   const completion = mock.state.completions[0];
   assert.deepEqual(completion.ref_file_ids, ['file-1']);
   assert.match(completion.prompt, /\[Image [0-9a-f]{12} attached\]/);
   assert.doesNotMatch(completion.prompt, /base64/);
 });
 
-test('rate-limit messages in HTTP 200 business errors and HTTP 400 upload errors are classified', async t => {
+test('HTTP 200 业务错误和 HTTP 400 上传错误中的限流消息被正确分类', async t => {
   const body = { model: 'deepseek-vision', user: 'vision-upload-rate-limit', messages: [
     { role: 'user', content: [{ type: 'image_url', image_url: { url: dataUrl(PNG) } }] },
   ] };
@@ -161,7 +161,7 @@ test('rate-limit messages in HTTP 200 business errors and HTTP 400 upload errors
   });
 });
 
-test('Anthropic images: follow-up turns upload only new images', async () => {
+test('Anthropic 图片：后续轮次只上传新图片', async () => {
   const image = data => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: data.toString('base64') } });
   const turn1 = [{ role: 'user', content: [image(PNG), { type: 'text', text: 'Describe it' }] }];
   const first = await post('/v1/messages', { model: 'deepseek-chat', max_tokens: 100, metadata: { user_id: 'vision-anthropic' }, messages: turn1 });
@@ -176,13 +176,13 @@ test('Anthropic images: follow-up turns upload only new images', async () => {
   const [c1, c2, c3] = mock.state.completions;
   assert.deepEqual(c1.ref_file_ids, ['file-1']);
   assert.deepEqual(c2.ref_file_ids, []);
-  assert.equal(c2.chat_session_id, c1.chat_session_id, 'the image does not break session reuse');
+  assert.equal(c2.chat_session_id, c1.chat_session_id, '图片不破坏会话复用');
   assert.deepEqual(c3.ref_file_ids, ['file-2']);
   assert.equal(c3.chat_session_id, c1.chat_session_id);
   assert.equal(mock.state.uploads.length, 2);
 });
 
-test('an image DeepSeek cannot process fails the request clearly', async () => {
+test('DeepSeek 无法处理的图片让请求明确失败', async () => {
   mock.state.fileStatus = () => 'FAILED';
   const res = await post('/v1/chat/completions', {
     model: 'deepseek-chat', user: 'vision-fail',
@@ -193,7 +193,7 @@ test('an image DeepSeek cannot process fails the request clearly', async () => {
   assert.equal(mock.state.completions.length, 0);
 });
 
-test('remote image URLs are not fetched, and deepseek-vision is listed', async () => {
+test('不抓取远程图片 URL，且 deepseek-vision 被列出', async () => {
   const res = await post('/v1/chat/completions', {
     model: 'deepseek-chat', user: 'vision-url',
     messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: 'https://example.com/cat.png' } }, { type: 'text', text: 'hi' }] }],
@@ -206,11 +206,11 @@ test('remote image URLs are not fetched, and deepseek-vision is listed', async (
   assert.ok(models.data.some(m => m.id === 'deepseek-vision'));
 });
 
-test('an image already uploaded for the account is reused by a new chat', async () => {
+test('已为该账号上传的图片被新聊天复用', async () => {
   const content = [{ type: 'image_url', image_url: { url: dataUrl(PNG) } }, { type: 'text', text: 'What is this?' }];
   const first = await post('/v1/chat/completions', { model: 'deepseek-chat', user: 'cache-a', messages: [{ role: 'user', content }] });
   assert.equal(first.status, 200, first.text);
-  // Another conversation (new chat) with the same picture.
+  // 另一段对话（新聊天）使用同一张图片。
   const second = await post('/v1/chat/completions', { model: 'deepseek-chat', user: 'cache-b', messages: [{ role: 'system', content: 'other' }, { role: 'user', content }] });
   assert.equal(second.status, 200, second.text);
   assert.equal(mock.state.uploads.length, 1);
@@ -218,7 +218,7 @@ test('an image already uploaded for the account is reused by a new chat', async 
   assert.deepEqual(mock.state.completions[1].ref_file_ids, ['file-1']);
 });
 
-test('image selection keeps the newest occurrence and skips unsupported formats', () => {
+test('图片选择保留最新一次出现并跳过不支持的格式', () => {
   const part = (buffer, mime = 'image/png') => ({ type: 'image_url', image_url: { url: `data:${mime};base64,${buffer.toString('base64')}` } });
   const images = [Buffer.from('A'), Buffer.from('B'), Buffer.from('C'), Buffer.from('D'), Buffer.from('E')];
   const messages = [

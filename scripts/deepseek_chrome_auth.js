@@ -1,20 +1,20 @@
 #!/usr/bin/env node
 /*
-  Opens/reuses a separate Chrome for Testing profile for DeepSeek Web login and extracts
-  the minimum auth metadata into deepseek-auth.json.
+  打开/复用一个独立的 Chrome for Testing profile，用于 DeepSeek Web 登录，
+  并把最少的 auth 元数据提取到 deepseek-auth.json。
 
-  Usage:
+  用法：
     node scripts/deepseek_chrome_auth.js
-    # optional override: CHROME_PATH="/path/to/browser" node scripts/deepseek_chrome_auth.js
-    # optional reuse: DEEPSEEK_REUSE_CHROME=1 DEEPSEEK_KEEP_CHROME_PROFILE=1 node scripts/deepseek_chrome_auth.js
+    # 可选覆盖：CHROME_PATH="/path/to/browser" node scripts/deepseek_chrome_auth.js
+    # 可选复用：DEEPSEEK_REUSE_CHROME=1 DEEPSEEK_KEEP_CHROME_PROFILE=1 node scripts/deepseek_chrome_auth.js
 
-  Default auth starts a clean disposable Chrome for Testing profile and uses
-  --use-mock-keychain to avoid macOS Keychain prompts.
+  默认 auth 会启动一个干净的一次性 Chrome for Testing profile，并使用
+  --use-mock-keychain 避免 macOS 钥匙串弹窗。
 
-  Flow:
-    1. Log in at chat.deepseek.com in the opened Chrome profile.
-    2. Send one short prompt (for example: ok) so the frontend initializes state.
-    3. Return to terminal and press Enter.
+  流程：
+    1. 在打开的 Chrome profile 中登录 chat.deepseek.com。
+    2. 发送一条简短消息（例如：ok），让前端初始化状态。
+    3. 回到终端按 Enter。
 */
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
@@ -30,7 +30,7 @@ const qwenRepoRoot = path.resolve(repoRoot, '..', 'FreeQwenApi');
 const profileDir =
     process.env.DEEPSEEK_CHROME_PROFILE ||
     path.join(repoRoot, '.chrome-for-testing-profile-deepseek');
-// Use a dedicated default port so an older normal-Chrome auth window on 9333 is not reused.
+// 使用专用默认端口，避免复用 9333 上旧的普通 Chrome auth 窗口。
 const port = Number(process.env.DEEPSEEK_CHROME_PORT || 9334);
 const outPath = defaultAuthOutputPath(process.env, repoRoot);
 const url = 'https://chat.deepseek.com/';
@@ -52,15 +52,15 @@ function sleepSync(ms) {
 }
 
 function killExistingTestingChrome() {
-    // A previous auth run leaves its detached Chrome running. It must be gone
-    // before its profile is deleted and the DevTools port is reused.
+    // 上一次 auth 运行会留下一个分离的 Chrome 进程。删除其 profile 并
+    // 复用 DevTools 端口之前，必须先让它退出。
     if (process.platform === 'win32') return;
     const patterns = [`--remote-debugging-port=${port}`, profileDir].map(
         shellPatternSafe,
     );
     for (const pattern of patterns) {
         try {
-            // `--`: the port pattern starts with dashes and is not an option.
+            // `--`：端口模式以短横线开头，不是选项。
             execFileSync('pkill', ['-f', '--', pattern], {
                 stdio: 'ignore',
             });
@@ -69,7 +69,7 @@ function killExistingTestingChrome() {
     sleepSync(800);
 }
 
-// Cross-platform: ask a Chrome that still listens on our DevTools port to quit.
+// 跨平台：请仍在监听我们 DevTools 端口的 Chrome 退出。
 async function closeChromeViaDevtools() {
     if (typeof WebSocket === 'undefined') return false;
     const version = await devtoolsReady();
@@ -102,7 +102,7 @@ function removeProfileSafely(dir) {
                     fs.renameSync(dir, staleDir);
                 } catch (renameError) {
                     throw new Error(
-                        `Chrome profile ${dir} is still in use (${renameError.code || renameError.message}). Close the DeepSeek auth Chrome window and run again.`,
+                        `Chrome profile ${dir} 仍在使用中（${renameError.code || renameError.message}）。请关闭 DeepSeek auth 的 Chrome 窗口后重试。`,
                     );
                 }
                 try {
@@ -114,7 +114,7 @@ function removeProfileSafely(dir) {
                     });
                 } catch {}
                 console.log(
-                    `[auth] Old profile was busy; moved it aside: ${staleDir}`,
+                    `[auth] 旧 profile 被占用；已移开：${staleDir}`,
                 );
                 return;
             }
@@ -126,7 +126,7 @@ function removeProfileSafely(dir) {
 function resolveChromePath() {
     if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
 
-    // Prefer Puppeteer's bundled "Google Chrome for Testing" when available.
+    // 优先使用 Puppeteer 自带的 "Google Chrome for Testing"（如果可用）。
     for (const base of [repoRoot, qwenRepoRoot]) {
         try {
             const puppeteerPath = require.resolve('puppeteer', {
@@ -140,13 +140,13 @@ function resolveChromePath() {
         } catch {}
     }
 
-    // Try to locate Chrome for Testing in common Puppeteer cache locations.
-    // (The previous version was macOS-only, which broke Windows.)
+    // 在常见的 Puppeteer 缓存位置查找 Chrome for Testing。
+    //（旧版本只支持 macOS，在 Windows 上会坏。）
     const home = process.env.HOME || process.env.USERPROFILE || '';
     if (home) {
         const cacheRoot = path.join(home, '.cache', 'puppeteer', 'chrome');
         try {
-            // macOS / Linux-style cache layout.
+            // macOS / Linux 风格的缓存布局。
             const candidates = fs
                 .readdirSync(cacheRoot)
                 .flatMap((dir) => {
@@ -172,8 +172,8 @@ function resolveChromePath() {
                         ];
                     }
                     if (process.platform === 'win32') {
-                        // On Windows, Puppeteer cache layouts are not always identical; try the most common one.
-                        // Also consider that executable might be chrome.exe or chrome-win64\chrome.exe.
+                        // Windows 上 Puppeteer 缓存布局不总是相同；尝试最常见的一种。
+                        // 还要考虑可执行文件可能是 chrome.exe 或 chrome-win64\chrome.exe。
                         return [
                             path.join(baseDir, 'chrome-win64', 'chrome.exe'),
                             path.join(baseDir, 'chrome-win64', 'chrome.exe'),
@@ -192,8 +192,8 @@ function resolveChromePath() {
         } catch {}
     }
 
-    // Last resort: OS-default Chrome locations.
-    // OS-default Chrome locations (keep it flexible and short).
+    // 最后手段：操作系统默认的 Chrome 位置。
+    // 操作系统默认 Chrome 位置（保持灵活简短）。
     if (process.platform === 'win32') {
         const candidates = [
             'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -212,13 +212,13 @@ function resolveChromePath() {
         }
     }
 
-    // Final fallback: try legacy macOS Chrome path for backward compatibility
-    // (harmless on Windows because fs.existsSync above will fail).
+    // 最终兜底：尝试旧版 macOS Chrome 路径以保持向后兼容
+    //（在 Windows 上无害，因为上面的 fs.existsSync 会失败）。
     const legacyMac =
         '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
     if (fs.existsSync(legacyMac)) return legacyMac;
 
-    return ''; // handled by the caller with a better error message.
+    return ''; // 由调用方给出更友好的错误信息。
 }
 
 const chromePath = resolveChromePath();
@@ -256,7 +256,7 @@ async function waitDevtools() {
         if (v) return v;
         await sleep(250);
     }
-    throw new Error('Chrome DevTools endpoint did not start');
+    throw new Error('Chrome DevTools 端点未能启动');
 }
 async function getPageTarget() {
     for (let i = 0; i < 40; i++) {
@@ -268,13 +268,13 @@ async function getPageTarget() {
         if (page?.webSocketDebuggerUrl) return page;
         await sleep(250);
     }
-    throw new Error('No Chrome page target found');
+    throw new Error('未找到 Chrome 页面目标');
 }
 class CDP {
     constructor(wsUrl) {
         if (typeof WebSocket === 'undefined') {
             throw new Error(
-                `npm run auth needs Node.js 22+ (built-in WebSocket); this is Node ${process.versions.node}. Upgrade Node or use npm run auth:import.`,
+                `npm run auth 需要 Node.js 22+（内置 WebSocket）；当前是 Node ${process.versions.node}。请升级 Node 或使用 npm run auth:import。`,
             );
         }
         this.ws = new WebSocket(wsUrl);
@@ -344,8 +344,8 @@ async function readPageAuth(cdp) {
           language: navigator.language || '',
           languages: Array.from(navigator.languages || []),
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
-          // Seconds east of UTC (e.g. Asia/Shanghai -> 28800), matching
-          // the x-client-timezone-offset header the web client sends.
+          // UTC 以东的秒数（例如 Asia/Shanghai -> 28800），与网页客户端
+          // 发送的 x-client-timezone-offset 请求头一致。
           timezoneOffset: -new Date().getTimezoneOffset() * 60,
         }};
       for (let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); out.localStorage[k]=localStorage.getItem(k); }
@@ -394,8 +394,8 @@ async function readPageAuth(cdp) {
 
     let hif_dliq = '',
         hif_leim = '';
-    // Real browser profile headers, captured from the page's own requests
-    // so the proxy can replay them instead of hardcoded values.
+    // 真实浏览器画像请求头，从页面自身的请求中捕获，
+    // 使代理可以复用它们，而不是用写死的值。
     const profileHeaders = {};
     const PROFILE_HEADER_KEYS = {
         'user-agent': 'userAgent',
@@ -432,8 +432,8 @@ async function readPageAuth(cdp) {
     const wasmUrl =
         (pageState.resources || []).find((u) => /sha3.*\.wasm/.test(u)) ||
         'https://fe-static.deepseek.com/chat/static/sha3_wasm_bg.7b9ca65ddd.wasm';
-    // Page-reported values first, then the page's own request headers
-    // (the most faithful copy of what this browser actually sends).
+    // 先用页面报告的值，再用页面自身的请求头覆盖
+    //（这是对该浏览器实际发送内容最忠实的复制）。
     const profile = { ...(pageState.profile || {}), ...profileHeaders };
     return {
         token,
@@ -448,22 +448,22 @@ async function readPageAuth(cdp) {
     };
 }
 function chromeInstallHelp(missingPath) {
-    return `Chrome/Chrome for Testing not found${missingPath ? `: ${missingPath}` : ''}.
+    return `未找到 Chrome/Chrome for Testing${missingPath ? `：${missingPath}` : ''}。
 
-How to fix:
+如何修复：
   Windows PowerShell:
     $env:CHROME_PATH="C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"; npm run auth
-    # or install Chrome normally: https://www.google.com/chrome/
+    # 或正常安装 Chrome：https://www.google.com/chrome/
 
   macOS:
     CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" npm run auth
-    # or install Chrome for Testing / Google Chrome.
+    # 或安装 Chrome for Testing / Google Chrome。
 
   Linux / Chromium:
     CHROME_PATH=$(which chromium) npm run auth
-    # Ubuntu example: sudo apt install chromium-browser || sudo apt install chromium
+    # Ubuntu 示例：sudo apt install chromium-browser || sudo apt install chromium
 
-If Chrome is installed elsewhere, set CHROME_PATH to the real executable path.`;
+如果 Chrome 安装在其他位置，请把 CHROME_PATH 设为真实的可执行文件路径。`;
 }
 
 async function main() {
@@ -471,7 +471,7 @@ async function main() {
         throw new Error(chromeInstallHelp(chromePath));
     if (typeof WebSocket === 'undefined') {
         throw new Error(
-            `npm run auth needs Node.js 22+ (built-in WebSocket); this is Node ${process.versions.node}. Upgrade Node or use npm run auth:import.`,
+            `npm run auth 需要 Node.js 22+（内置 WebSocket）；当前是 Node ${process.versions.node}。请升级 Node 或使用 npm run auth:import。`,
         );
     }
 
@@ -481,19 +481,19 @@ async function main() {
         if (!keepProfile && fs.existsSync(profileDir)) {
             removeProfileSafely(profileDir);
             console.log(
-                `[auth] Removed old Chrome for Testing profile: ${profileDir}`,
+                `[auth] 已删除旧的 Chrome for Testing profile：${profileDir}`,
             );
         }
     }
     fs.mkdirSync(profileDir, { recursive: true });
 
     if (reuseChrome && (await devtoolsReady())) {
-        console.log(`[auth] Reusing Chrome DevTools on port ${port}`);
+        console.log(`[auth] 复用端口 ${port} 上的 Chrome DevTools`);
     } else {
         console.log(
-            `[auth] Starting clean Chrome for Testing profile: ${profileDir}`,
+            `[auth] 启动干净的 Chrome for Testing profile：${profileDir}`,
         );
-        console.log(`[auth] Browser executable: ${chromePath}`);
+        console.log(`[auth] 浏览器可执行文件：${chromePath}`);
         const chrome = spawn(
             chromePath,
             [
@@ -523,13 +523,13 @@ async function main() {
     await cdp.send('Network.enable');
 
     console.log(
-        '\n[auth] Chrome открыт. Войди в DeepSeek в ЭТОМ отдельном окне.',
+        '\n[auth] Chrome 已打开。请在这个独立窗口中登录 DeepSeek。',
     );
     console.log(
-        '[auth] После логина отправь в DeepSeek короткое сообщение, например: ok',
+        '[auth] 登录后在 DeepSeek 发送一条简短消息，例如：ok',
     );
     await ask(
-        '[auth] Когда залогинился и отправил тестовое сообщение — нажми ENTER здесь: ',
+        '[auth] 登录并发送测试消息后——在这里按 ENTER：',
     );
 
     let auth = null;
@@ -541,27 +541,27 @@ async function main() {
     const { href, cookiesCount, ...persisted } = auth;
     const complete = Boolean(persisted.token && persisted.cookie);
     if (complete) {
-        // Credentials: owner-only permissions (npm run doctor checks this).
+        // 凭证：仅所有者可读写的权限（npm run doctor 会检查这一点）。
         secureWriteJson(outPath, persisted);
-        console.log(`[auth] Saved: ${outPath}`);
+        console.log(`[auth] 已保存：${outPath}`);
     } else {
-        // Never replace a working auth file with an incomplete login.
-        console.log(`[auth] NOT saved: login incomplete, ${outPath} left unchanged.`);
+        // 绝不用不完整的登录覆盖可用的 auth 文件。
+        console.log(`[auth] 未保存：登录不完整，${outPath} 保持不变。`);
     }
-    console.log(`[auth] page: ${href || 'unknown'}`);
+    console.log(`[auth] 页面：${href || '未知'}`);
     console.log(
-        `[auth] token: ${persisted.token ? 'OK (' + persisted.token.length + ' chars)' : 'MISSING'}`,
+        `[auth] token：${persisted.token ? 'OK（' + persisted.token.length + ' 个字符）' : '缺失'}`,
     );
     console.log(
-        `[auth] cookie: ${persisted.cookie ? 'OK (' + cookiesCount + ' cookies)' : 'MISSING'}`,
+        `[auth] cookie：${persisted.cookie ? 'OK（' + cookiesCount + ' 个 cookie）' : '缺失'}`,
     );
     console.log(
-        `[auth] hif headers: ${persisted.hif_dliq || persisted.hif_leim ? 'captured' : 'not captured/optional'}`,
+        `[auth] hif 请求头：${persisted.hif_dliq || persisted.hif_leim ? '已捕获' : '未捕获/可选'}`,
     );
     cdp.close();
     if (!complete) process.exitCode = 2;
 }
 main().catch((e) => {
-    console.error('[auth] ERROR:', e);
+    console.error('[auth] 错误：', e);
     process.exit(1);
 });

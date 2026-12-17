@@ -38,13 +38,13 @@ async function solvePOW(challenge) {
   const code = dv.getInt32(sp, true);
   const ans = dv.getFloat64(sp + 8, true);
   e.__wbindgen_add_to_stack_pointer(16);
-  if (code === 0 || !Number.isFinite(ans) || ans <= 0) throw new Error('POW failed');
+  if (code === 0 || !Number.isFinite(ans) || ans <= 0) throw new Error('POW 求解失败');
   return Math.floor(ans);
 }
 async function createSession() {
   const sr = await fetch('https://chat.deepseek.com/api/v0/chat_session/create', { method: 'POST', headers: BASE_HEADERS, body: '{}' });
   const text = await sr.text();
-  if (!sr.ok) throw new Error(`create session HTTP ${sr.status}: ${text}`);
+  if (!sr.ok) throw new Error(`创建会话失败 HTTP ${sr.status}：${text}`);
   const data = JSON.parse(text);
   return data.data.biz_data.chat_session?.id || data.data.biz_data.id;
 }
@@ -54,7 +54,7 @@ async function createPow() {
     body: JSON.stringify({ target_path: '/api/v0/chat/completion' })
   });
   const text = await cr.text();
-  if (!cr.ok) throw new Error(`pow HTTP ${cr.status}: ${text}`);
+  if (!cr.ok) throw new Error(`PoW 请求失败 HTTP ${cr.status}：${text}`);
   const data = JSON.parse(text);
   const challenge = data.data.biz_data.challenge;
   const answer = await solvePOW(challenge);
@@ -77,7 +77,7 @@ async function probe(model_type, thinking_enabled, search_enabled) {
       chat_session_id: sessionId,
       parent_message_id: null,
       model_type,
-      prompt: 'Ответь ровно OK',
+      prompt: '只回复 OK',
       ref_file_ids: [],
       thinking_enabled,
       search_enabled,
@@ -90,9 +90,9 @@ async function probe(model_type, thinking_enabled, search_enabled) {
   console.log(text.split('\n').filter(Boolean).slice(0,80).join('\n').slice(0,8000));
 }
 (async()=>{
-  // DeepSeek Web has one unified mode since 2026-09-10; only the DeepThink
-  // and Search toggles vary. 'expert' and 'vision' are probed to confirm they
-  // stay retired.
+  // DeepSeek Web 自 2026-09-10 起只有一个统一模式；只有 DeepThink 和
+  // Search 两个开关可变。探测 'expert' 和 'vision' 是为了确认它们
+  // 仍然处于下线状态。
   const combos = [
     ['default', false, false],
     ['default', true, false],
@@ -103,6 +103,6 @@ async function probe(model_type, thinking_enabled, search_enabled) {
   ];
   for (const c of combos) {
     try { await probe(...c); }
-    catch (e) { console.log(`\n## ${c.join('/')} ERROR ${e.message}`); }
+    catch (e) { console.log(`\n## ${c.join('/')} 错误 ${e.message}`); }
   }
 })();

@@ -1,7 +1,7 @@
 {
   "name": "free-deepseek-api",
   "version": "0.1.0",
-  "description": "OpenAI-compatible local API proxy for DeepSeek Web chat",
+  "description": "面向 DeepSeek Web 聊天的 OpenAI 兼容本地 API 代理",
   "main": "server.js",
   "bin": {
     "free-deepseek-api": "./server.js",

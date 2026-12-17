@@ -20,7 +20,7 @@ function runNode(args, opts = {}) {
   });
 }
 
-test('auth import copies valid deepseek-auth.json and chmods it to 0600', () => {
+test('auth 导入复制有效的 deepseek-auth.json 并将其权限设为 0600', () => {
   const dir = tmpdir();
   const src = path.join(dir, 'source-auth.json');
   const dst = path.join(dir, 'deepseek-auth.json');
@@ -42,7 +42,7 @@ test('auth import copies valid deepseek-auth.json and chmods it to 0600', () => 
   }
 });
 
-test('auth import accepts browser cookie export plus token env', () => {
+test('auth 导入接受浏览器 cookie 导出加 token 环境变量', () => {
   const dir = tmpdir();
   const src = path.join(dir, 'cookies.json');
   const dst = path.join(dir, 'deepseek-auth.json');
@@ -59,7 +59,7 @@ test('auth import accepts browser cookie export plus token env', () => {
   assert.equal(imported.cookie, 'ds_session_id=abc; smidV2=smid');
 });
 
-test('auth import rejects token passed as CLI arg before prompting or reading files', () => {
+test('auth 导入在提示或读取文件之前拒绝以 CLI 参数传入的 token', () => {
   const dir = tmpdir();
   const src = path.join(dir, 'cookies.json');
   const dst = path.join(dir, 'deepseek-auth.json');
@@ -67,19 +67,19 @@ test('auth import rejects token passed as CLI arg before prompting or reading fi
 
   const res = runNode(['scripts/auth_import.js', '--input', src, '--output', dst, '--token', 'tok_cli']);
   assert.equal(res.status, 2);
-  assert.match(res.stderr + res.stdout, /Refusing --token/i);
+  assert.match(res.stderr + res.stdout, /拒绝 --token/);
   assert.equal(fs.existsSync(dst), false);
 
   const noInput = runNode(['scripts/auth_import.js', '--token', 'tok_cli']);
   assert.equal(noInput.status, 2);
-  assert.match(noInput.stderr + noInput.stdout, /Refusing --token/i);
+  assert.match(noInput.stderr + noInput.stdout, /拒绝 --token/);
 
   const badInput = runNode(['scripts/auth_import.js', '--input', path.join(dir, 'missing.json'), '--token', 'tok_cli']);
   assert.equal(badInput.status, 2);
-  assert.match(badInput.stderr + badInput.stdout, /Refusing --token/i);
+  assert.match(badInput.stderr + badInput.stdout, /拒绝 --token/);
 });
 
-test('auth import help ignores comma-list DEEPSEEK_AUTH_PATH as default output', () => {
+test('auth 导入帮助忽略逗号列表形式的 DEEPSEEK_AUTH_PATH 作为默认输出', () => {
   const dir = tmpdir();
   const a = path.join(dir, 'a.json');
   const b = path.join(dir, 'b.json');
@@ -89,17 +89,17 @@ test('auth import help ignores comma-list DEEPSEEK_AUTH_PATH as default output',
   assert.match(res.stdout, /deepseek-auth\.json/);
 });
 
-test('doctor reports auth problems without requiring Chrome or network', () => {
+test('doctor 无需 Chrome 或网络即可报告 auth 问题', () => {
   const dir = tmpdir();
   const authPath = path.join(dir, 'broken-auth.json');
   fs.writeFileSync(authPath, JSON.stringify({ token: '', cookie: '' }));
   const res = runNode(['scripts/doctor.js', '--offline'], { env: { DEEPSEEK_AUTH_PATH: authPath } });
   assert.notEqual(res.status, 0);
-  assert.match(res.stdout + res.stderr, /token missing/i);
-  assert.match(res.stdout + res.stderr, /cookie missing/i);
+  assert.match(res.stdout + res.stderr, /缺少 token/);
+  assert.match(res.stdout + res.stderr, /缺少 cookie/);
 });
 
-test('chrome auth prints actionable OS instructions when Chrome is missing', () => {
+test('chrome auth 在缺少 Chrome 时打印可操作的各操作系统说明', () => {
   const dir = tmpdir();
   const fakeChrome = path.join(dir, 'missing-chrome');
   const res = runNode(['scripts/deepseek_chrome_auth.js'], { env: { CHROME_PATH: fakeChrome } });
@@ -111,7 +111,7 @@ test('chrome auth prints actionable OS instructions when Chrome is missing', () 
   assert.match(out, /CHROME_PATH/i);
 });
 
-test('chrome extension manifest only declares icon files that exist', () => {
+test('Chrome 扩展 manifest 只声明存在的图标文件', () => {
   const manifestPath = path.join(ROOT, 'chrome-extension', 'manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   const iconPaths = [];
@@ -147,7 +147,7 @@ test('chrome extension manifest only declares icon files that exist', () => {
   }
 });
 
-test('DeepSeek stream parser treats SEARCH fragments as assistant output', () => {
+test('DeepSeek 流解析器把 SEARCH 片段视为助手输出', () => {
   const rebuilt = serverInternals.rebuildFragmentText([
     { type: 'SEARCH', content: 'The official Reuters website is ' },
     { type: 'SEARCH', content: 'https://www.reuters.com/.' },
@@ -157,7 +157,7 @@ test('DeepSeek stream parser treats SEARCH fragments as assistant output', () =>
   assert.equal(rebuilt.thinkText, '');
 });
 
-test('DeepSeek stream parser applies response-level fragment append patches', () => {
+test('DeepSeek 流解析器应用 response 级别的片段追加补丁', () => {
   const fragments = [];
   const appendFragments = (value) => {
     const incoming = Array.isArray(value) ? value : [value];
@@ -174,13 +174,13 @@ test('DeepSeek stream parser applies response-level fragment append patches', ()
   assert.equal(serverInternals.rebuildFragmentText(fragments).responseText, 'The');
 });
 
-test('DeepSeek stream parser does not treat service content chunks as model errors', () => {
+test('DeepSeek 流解析器不把服务内容块误判为模型错误', () => {
   assert.equal(serverInternals.isDeepSeekModelErrorEvent({ content: 'Official Reuters website URL' }), false);
   assert.equal(serverInternals.isDeepSeekModelErrorEvent({ finish_reason: 'stop' }), false);
   assert.equal(serverInternals.isDeepSeekModelErrorEvent({ type: 'error', content: 'backend error' }), true);
 });
 
-test('consumed upstream HTTP errors retain status, type, and retry hints', () => {
+test('已消费的上游 HTTP 错误保留状态、类型和重试提示', () => {
   const limited = serverInternals.createUpstreamHttpError(429, '  Rate limited\ntry later  ', '12');
   assert.equal(limited.status, 429);
   assert.equal(limited.type, 'rate_limit_error');
@@ -192,7 +192,7 @@ test('consumed upstream HTTP errors retain status, type, and retry hints', () =>
   assert.equal(unauthorized.type, 'authentication_error');
 });
 
-test('sweepIdleSessions evicts only idle entries', () => {
+test('sweepIdleSessions 只淘汰空闲条目', () => {
   serverInternals.sessions.set('stale-x', { lastActivityAt: 1 });
   serverInternals.sessions.set('fresh-x', { lastActivityAt: Date.now() });
   serverInternals.sweepIdleSessions(60 * 1000);
@@ -201,19 +201,19 @@ test('sweepIdleSessions evicts only idle entries', () => {
   serverInternals.sessions.delete('fresh-x');
 });
 
-test('proxy API key authentication is optional and uses exact bearer tokens', () => {
+test('代理 API key 鉴权可选，且使用精确的 bearer token', () => {
   assert.equal(serverInternals.isProxyAuthorized(undefined, ''), true);
   assert.equal(serverInternals.isProxyAuthorized('Bearer secret', 'secret'), true);
   assert.equal(serverInternals.isProxyAuthorized('Bearer wrong', 'secret'), false);
   assert.equal(serverInternals.isProxyAuthorized('Basic secret', 'secret'), false);
   assert.equal(serverInternals.isProxyAuthorized('Bearer secret ', 'secret'), false);
-  // Anthropic SDKs send the key as x-api-key.
+  // Anthropic SDK 以 x-api-key 发送密钥。
   assert.equal(serverInternals.isProxyAuthorized(undefined, 'secret', 'secret'), true);
   assert.equal(serverInternals.isProxyAuthorized(undefined, 'secret', 'wrong'), false);
   assert.equal(serverInternals.isProxyAuthorized('Bearer wrong', 'secret', 'secret'), true);
 });
 
-test('proxy API key can be loaded from a mounted secret and required explicitly', () => {
+test('代理 API key 可从挂载的 secret 加载并显式要求', () => {
   const dir = tmpdir();
   const secretPath = path.join(dir, 'proxy-api-key');
   fs.writeFileSync(secretPath, 'mounted-secret\n');
@@ -224,11 +224,11 @@ test('proxy API key can be loaded from a mounted secret and required explicitly'
   assert.doesNotThrow(() => serverInternals.requireProxyApiKey('mounted-secret', true));
   assert.throws(
     () => serverInternals.requireProxyApiKey('', true),
-    /PROXY_API_KEY is required/,
+    /必须设置 PROXY_API_KEY/,
   );
 });
 
-test('Containerfile keeps the rootless Podman runtime minimal and fail-closed', () => {
+test('Containerfile 让无 root 的 Podman 运行时保持精简且失败关闭', () => {
   const containerfile = fs.readFileSync(path.join(ROOT, 'Containerfile'), 'utf8');
   const containerignore = fs.readFileSync(path.join(ROOT, '.containerignore'), 'utf8');
   const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
@@ -261,7 +261,7 @@ test('Containerfile keeps the rootless Podman runtime minimal and fail-closed', 
   assert.match(readme, /--security-opt=no-new-privileges/);
 });
 
-test('loopback host detection covers supported local bind addresses', () => {
+test('回环主机检测覆盖受支持的本地绑定地址', () => {
   assert.equal(serverInternals.isLoopbackHost('127.0.0.1'), true);
   assert.equal(serverInternals.isLoopbackHost('::1'), true);
   assert.equal(serverInternals.isLoopbackHost('[::1]'), true);
@@ -270,7 +270,7 @@ test('loopback host detection covers supported local bind addresses', () => {
   assert.equal(serverInternals.isLoopbackHost('0.0.0.0'), false);
 });
 
-test('browser origin guard allows local UIs and exact configured origins only', () => {
+test('浏览器 origin 防护只允许本地 UI 和精确配置的 origin', () => {
   const allowed = new Set(['https://ui.example.com', 'chrome-extension://trusted-id']);
   assert.equal(serverInternals.isBrowserOriginAllowed(undefined, allowed), true);
   assert.equal(serverInternals.isBrowserOriginAllowed('http://localhost:3000', allowed), true);
@@ -283,7 +283,7 @@ test('browser origin guard allows local UIs and exact configured origins only', 
   assert.equal(serverInternals.isBrowserOriginAllowed('null', allowed), false);
 });
 
-test('parseToolCall converts canonical DeepSeek DSML into an OpenAI tool call', () => {
+test('parseToolCall 把标准 DeepSeek DSML 转换成 OpenAI 工具调用', () => {
   const dsml = [
     'I will inspect it.',
     '<｜DSML｜tool_calls>',
@@ -304,7 +304,7 @@ test('parseToolCall converts canonical DeepSeek DSML into an OpenAI tool call', 
   });
 });
 
-test('parseToolCall accepts the doubled-bar DSML Web variant from issue #19', () => {
+test('parseToolCall 接受 issue #19 的双竖线 DSML Web 变体', () => {
   const dsml = [
     '<｜｜DSML｜｜ Tool Calls>',
     '<｜｜DSML｜｜ name="web_search">{"query":"DeepSeek DSML"}',
@@ -316,7 +316,7 @@ test('parseToolCall accepts the doubled-bar DSML Web variant from issue #19', ()
   assert.deepEqual(JSON.parse(call.arguments), { query: 'DeepSeek DSML' });
 });
 
-test('parseToolCall accepts zero-argument, CDATA, legacy, collapsed, and prefixed wrappers', () => {
+test('parseToolCall 接受零参数、CDATA、旧版、折叠和带前缀的包装', () => {
   const zeroArg = serverInternals.parseToolCall(
     '<|DSML|tool_calls><|DSML|invoke name="ping"></|DSML|invoke></|DSML|tool_calls>'
   );
@@ -338,7 +338,7 @@ test('parseToolCall accepts zero-argument, CDATA, legacy, collapsed, and prefixe
   assert.deepEqual(JSON.parse(prefixed.arguments), { path: '/tmp/b' });
 });
 
-test('parseToolCall normalizes fullwidth delimiters and narrowly repairs a missing opening wrapper', () => {
+test('parseToolCall 规范化全角分隔符并有限修复缺失的开包装', () => {
   const fullwidth = serverInternals.parseToolCall(
     '＜｜DSML｜Tool Calls＞＜｜DSML｜Invoke name=“read_file”＞＜｜DSML｜Parameter name=“path”＞/tmp/c＜/｜DSML｜Parameter＞＜/｜DSML｜Invoke＞＜/｜DSML｜Tool Calls＞'
   );
@@ -350,7 +350,7 @@ test('parseToolCall normalizes fullwidth delimiters and narrowly repairs a missi
   assert.deepEqual(JSON.parse(repaired.arguments), { path: '/tmp/d' });
 });
 
-test('parseToolCall rejects bare invokes and bare JSON examples', () => {
+test('parseToolCall 拒绝裸 invoke 和裸 JSON 示例', () => {
   const bareInvoke = '<|DSML|invoke name="execute_code"><|DSML|parameter name="code">danger()</|DSML|parameter></|DSML|invoke>';
   assert.equal(serverInternals.parseToolCall(bareInvoke), null);
   assert.equal(serverInternals.looksLikeToolCallMarkup(bareInvoke), true);
@@ -360,7 +360,7 @@ test('parseToolCall rejects bare invokes and bare JSON examples', () => {
   assert.equal(serverInternals.parseToolCall('```json\n{"name":"execute_code","arguments":{"code":"danger()"}}\n```'), null);
 });
 
-test('parseToolCall accepts only explicit JSON envelopes with valid object arguments', () => {
+test('parseToolCall 只接受参数为有效对象的显式 JSON 信封', () => {
   const explicit = serverInternals.parseToolCall(
     'Use this: {"tool_call":{"name":"read_file","arguments":{"path":"/tmp/a"}}}'
   );
@@ -383,21 +383,21 @@ test('parseToolCall accepts only explicit JSON envelopes with valid object argum
   })), null);
 });
 
-test('parseToolCall bounds tool markup and scans unmatched braces in linear time', () => {
+test('parseToolCall 限制工具标记大小并以线性时间扫描未匹配的花括号', () => {
   const oversized = `<|DSML|tool_calls>${'x'.repeat(256 * 1024)}</|DSML|tool_calls>`;
   assert.equal(serverInternals.parseToolCall(oversized), null);
 
   const started = Date.now();
   assert.equal(serverInternals.parseToolCall('{'.repeat(64 * 1024)), null);
-  assert.ok(Date.now() - started < 1000, 'unmatched JSON braces should not block the event loop');
+  assert.ok(Date.now() - started < 1000, '未匹配的 JSON 花括号不应阻塞事件循环');
 
   const malformedTagStarted = Date.now();
   const malformedTags = `<tool_calls><invoke name="${'<invoke name="'.repeat(16000)}</tool_calls>`;
   assert.equal(serverInternals.parseToolCall(malformedTags), null);
-  assert.ok(Date.now() - malformedTagStarted < 1000, 'malformed quoted DSML tags should be rejected in bounded time');
+  assert.ok(Date.now() - malformedTagStarted < 1000, '格式错误的带引号 DSML 标签应在有界时间内被拒绝');
 });
 
-test('parseToolCall refuses incomplete DSML instead of executing JSON found inside it', () => {
+test('parseToolCall 拒绝不完整的 DSML，而不是执行其中找到的 JSON', () => {
   const malformed = [
     '<｜DSML｜tool_calls>',
     '<｜DSML｜invoke name="execute_code">',
@@ -409,7 +409,7 @@ test('parseToolCall refuses incomplete DSML instead of executing JSON found insi
   assert.equal(serverInternals.looksLikeToolCallMarkup(malformed), true);
 });
 
-test('parseToolCall rejects partially consumed DSML parameters and wrapper scope', () => {
+test('parseToolCall 拒绝只被部分消费的 DSML 参数和包装范围', () => {
   const truncatedSecondParameter = '<tool_calls><invoke name="write_file"><parameter name="path">/tmp/a</parameter><parameter name="content">truncated</invoke></tool_calls>';
   const trailingInvokeJunk = '<tool_calls><invoke name="write_file"><parameter name="path">/tmp/a</parameter>GARBAGE</invoke></tool_calls>';
   const truncatedSecondInvoke = '<tool_calls><invoke name="ping"></invoke><invoke name="write_file"><parameter name="path">/tmp/a</tool_calls>';
@@ -434,7 +434,7 @@ test('parseToolCall rejects partially consumed DSML parameters and wrapper scope
   }
 });
 
-test('tool schema compaction drops prose annotations but preserves validation shape', () => {
+test('工具 schema 压缩丢弃散文式注解但保留校验结构', () => {
   const compact = serverInternals.compactToolSchema({
     type: 'object',
     description: 'large top-level description',
@@ -466,7 +466,7 @@ test('tool schema compaction drops prose annotations but preserves validation sh
   });
 });
 
-test('tool schema compaction preserves literal const, enum, and default values', () => {
+test('工具 schema 压缩保留字面的 const、enum 和 default 值', () => {
   const literals = {
     type: 'object',
     description: 'drop this annotation',
@@ -495,7 +495,7 @@ test('tool schema compaction preserves literal const, enum, and default values',
   });
 });
 
-test('buildBoundedPrompt preserves task edges and drops duplicate recovery history', () => {
+test('buildBoundedPrompt 保留任务首尾并丢弃重复的恢复历史', () => {
   const system = `SYSTEM_START\n${'s'.repeat(50000)}\nTOOL_ADAPTER_END`;
   const history = `[Previous conversation]\n${'h'.repeat(10000)}\n`;
   const conversation = `TASK_START\n${'c'.repeat(70000)}\nLATEST_TOOL_RESULT`;
@@ -511,7 +511,7 @@ test('buildBoundedPrompt preserves task edges and drops duplicate recovery histo
   assert.doesNotMatch(bounded.prompt, /Previous conversation/);
 });
 
-test('client-provided multi-turn history suppresses server recovery-history injection', () => {
+test('客户端提供的多轮历史抑制服务端恢复历史注入', () => {
   assert.equal(serverInternals.hasExplicitConversationHistory([
     { role: 'system', content: 'rules' },
     { role: 'user', content: 'hello' },
@@ -523,13 +523,13 @@ test('client-provided multi-turn history suppresses server recovery-history inje
   ]), true);
 });
 
-test('context-too-long detector recognizes DeepSeek localized errors', () => {
+test('上下文过长检测器识别 DeepSeek 的本地化错误', () => {
   assert.equal(serverInternals.isContextTooLongError({ content: 'Содержание слишком длинное. Сократите его и попробуйте снова.' }), true);
   assert.equal(serverInternals.isContextTooLongError({ content: 'Maximum context length exceeded' }), true);
   assert.equal(serverInternals.isContextTooLongError({ content: 'Temporary backend overload' }), false);
 });
 
-test('empty-response retry keeps recovery history unless a smaller global cap requires compaction', () => {
+test('空响应重试保留恢复历史，除非更小的全局上限要求压缩', () => {
   const system = 'SYSTEM';
   const history = '[Previous conversation]\nUser: old\nAssistant: answer\n\n[Continue from here]\n\n';
   const conversation = 'User: follow up';
@@ -549,7 +549,7 @@ test('empty-response retry keeps recovery history unless a smaller global cap re
   assert.match(smallerRetry.prompt, /LATEST_RESULT/);
 });
 
-test('fresh-session retry restores local history that a healthy remote session initially omitted', () => {
+test('新会话重试恢复健康远程会话最初省略的本地历史', () => {
   const system = 'SYSTEM';
   const history = serverInternals.buildRecoveryHistoryPrefix([
     { user: 'original task', assistant: 'original answer' },
@@ -571,7 +571,7 @@ test('fresh-session retry restores local history that a healthy remote session i
   assert.match(freshSessionRetry.prompt, /follow up/);
 });
 
-test('remote reset preserves local history and sticky account while returning failure diagnostics', () => {
+test('远程重置保留本地历史和粘性账号，并返回失败诊断信息', () => {
   const session = serverInternals.createSession();
   session.id = 'failed-session';
   session.parentMessageId = 'parent';
@@ -594,7 +594,7 @@ test('remote reset preserves local history and sticky account while returning fa
   assert.equal(session.history.length, 1);
 });
 
-test('account rotation clears a foreign remote session and preserves local recovery history', (t) => {
+test('账号轮换清除不属于该账号的远程会话并保留本地恢复历史', (t) => {
   const originalAccounts = serverInternals.accounts.splice(0);
   t.after(() => {
     serverInternals.accounts.splice(0, serverInternals.accounts.length, ...originalAccounts);
@@ -630,7 +630,7 @@ test('account rotation clears a foreign remote session and preserves local recov
   assert.equal(session.history.length, 1);
 });
 
-test('cross-account continuation is accepted only with a fresh recovery prompt', () => {
+test('跨账号续写只在带有全新恢复提示词时才被接受', () => {
   assert.equal(serverInternals.isContinuationRecoverySafe('one', {
     account: { id: 'one' },
     freshSessionReset: false,
@@ -645,7 +645,7 @@ test('cross-account continuation is accepted only with a fresh recovery prompt',
   }), false);
 });
 
-test('TTL and depth rollover happens before prompt construction and preserves recovery state', () => {
+test('TTL 和深度轮换发生在构建提示词之前并保留恢复状态', () => {
   const depthSession = serverInternals.createSession();
   depthSession.id = 'deep-session';
   depthSession.messageCount = 100;
@@ -666,7 +666,7 @@ test('TTL and depth rollover happens before prompt construction and preserves re
   assert.equal(ttlReset.failedSessionId, 'old-session');
 });
 
-test('tool results use the global prompt cap instead of an unconditional 8k truncation', () => {
+test('工具结果使用全局提示词上限，而不是无条件截断到 8k', () => {
   const toolResult = `RESULT_START\n${'z'.repeat(12000)}\nRESULT_END`;
   const formatted = serverInternals.formatMessages([
     { role: 'user', content: 'inspect this' },
@@ -683,7 +683,7 @@ test('tool results use the global prompt cap instead of an unconditional 8k trun
   assert.match(bounded.prompt, /RESULT_END/);
 });
 
-test('retry state clears a stale finish reason and failure classes use protocol-appropriate status codes', () => {
+test('重试状态清除过期的 finish reason，失败分类使用符合协议的状态码', () => {
   const retry = serverInternals.normalizeRetryResponse({ content: 'recovered', finishReason: null });
   assert.equal(retry.finishReason, null);
 
@@ -703,7 +703,7 @@ test('retry state clears a stale finish reason and failure classes use protocol-
   assert.equal(serverInternals.isTimeoutError(new Error('ordinary upstream error')), false);
 });
 
-test('context-compaction header is marked and exposed to browser clients', () => {
+test('上下文压缩响应头被标记并暴露给浏览器客户端', () => {
   const headers = new Map();
   const response = { setHeader: (name, value) => headers.set(name, value) };
   serverInternals.setCorsResponseHeaders(response);
@@ -713,7 +713,7 @@ test('context-compaction header is marked and exposed to browser clients', () =>
   assert.equal(headers.get(serverInternals.CONTEXT_COMPACTED_HEADER), 'true');
 });
 
-test('stream helpers preserve the request-level exact CORS origin', () => {
+test('流式辅助函数保留请求级别的精确 CORS origin', () => {
   const response = {
     id: 'ds-test',
     created: 1,
@@ -738,7 +738,7 @@ test('stream helpers preserve the request-level exact CORS origin', () => {
   }
 });
 
-test('parseToolCall repairs raw Windows backslashes and newlines inside JSON strings (#30)', () => {
+test('parseToolCall 修复 JSON 字符串里原始的 Windows 反斜杠和换行（#30）', () => {
   const issue30 = '{"tool_call":{"name":"read_files","arguments":{"files":[{"path":"c:\\git\\dsh-local-llm\\src\\index.ts","start_line":240,"end_line":350},{"path":"c:\\git\\dsh-local-llm\\src\\server-manager.ts"}]}}}';
   const call = serverInternals.parseToolCall(issue30);
   assert.equal(call.name, 'read_files');
@@ -747,9 +747,9 @@ test('parseToolCall repairs raw Windows backslashes and newlines inside JSON str
     'c:\\git\\dsh-local-llm\\src\\server-manager.ts',
   ]);
 
-  // A raw path whose segments happen to look like \n and \t stays literal.
+  // 段恰好像 \n 和 \t 的原始路径保持字面不变。
   assert.deepEqual(serverInternals.parseJsonLenient('{"p":"C:\\new\\tmp\\x"}'), { p: 'C:\\new\\tmp\\x' });
-  // Correctly escaped JSON is never changed.
+  // 正确转义的 JSON 永不被改动。
   assert.deepEqual(serverInternals.parseJsonLenient('{"p":"a\\nb","q":"C:\\\\dir"}'), { p: 'a\nb', q: 'C:\\dir' });
 
   const legacy = serverInternals.parseToolCall('TOOL_CALL: read_file\narguments: {"path":"D:\\Projects\\app\\main.cs"}');
@@ -759,7 +759,7 @@ test('parseToolCall repairs raw Windows backslashes and newlines inside JSON str
   assert.deepEqual(JSON.parse(multiline.arguments), { path: '/tmp/a.py', content: 'def f():\n\treturn 1\n' });
 });
 
-test('parseToolCall ignores source-code fences and finds an envelope after them (#30)', () => {
+test('parseToolCall 忽略源码围栏并找到其后的信封（#30）', () => {
   const code = Array.from({ length: 40 }, (_, i) => `public void M${i}() { if (x) { y(); } }`).join('\n');
   const answer = `Here is the class:\n\`\`\`csharp\n${code}\n\`\`\`\n{"tool_call":{"name":"write_file","arguments":{"path":"/tmp/A.cs","content":"class A {}"}}}`;
   const call = serverInternals.parseToolCall(answer);
@@ -770,12 +770,12 @@ test('parseToolCall ignores source-code fences and finds an envelope after them 
   assert.deepEqual(JSON.parse(fenced.arguments), { path: '/tmp/x' });
 });
 
-test('sanitizeContent keeps emoji and drops only lone surrogates', () => {
+test('sanitizeContent 保留 emoji，只丢弃孤立的代理字符', () => {
   assert.equal(serverInternals.sanitizeContent('ok 😀 ✅'), 'ok 😀 ✅');
   assert.equal(serverInternals.sanitizeContent('a\ud800b\udc00c'), 'abc');
 });
 
-test('message normalization omits inline images and earlier reasoning blocks', () => {
+test('消息规范化省略内联图片和较早的推理块', () => {
   const base64 = 'data:image/png;base64,' + 'A'.repeat(200000);
   const text = serverInternals.normalizeMessageContent([
     { type: 'text', text: 'look' },
@@ -793,7 +793,7 @@ test('message normalization omits inline images and earlier reasoning blocks', (
   assert.doesNotMatch(text, /secret|sig/);
 });
 
-test('conversation formatting replays tool calls in the requested JSON format', () => {
+test('对话格式化以所要求的 JSON 格式重放工具调用', () => {
   const formatted = serverInternals.formatMessages([
     { role: 'developer', content: 'DEV RULES' },
     { role: 'user', content: 'go' },
@@ -806,7 +806,7 @@ test('conversation formatting replays tool calls in the requested JSON format', 
   assert.doesNotMatch(formatted.prompt, /TOOL_CALL:/);
 });
 
-test('Responses API input keeps earlier function calls in the transcript', () => {
+test('Responses API 输入在记录中保留较早的函数调用', () => {
   const params = serverInternals.normalizeApiParams({
     model: 'deepseek-chat',
     input: [
@@ -820,7 +820,7 @@ test('Responses API input keeps earlier function calls in the transcript', () =>
   assert.match(formatted.prompt, /\[Tool Result: ls\]\nbin etc/);
 });
 
-test('planSessionTurn sends deltas only for an exact continuation of the tracked history', () => {
+test('planSessionTurn 只在已追踪历史的精确延续时发送增量', () => {
   const messages = [
     { role: 'system', content: 'S' },
     { role: 'user', content: 'task' },
@@ -842,13 +842,13 @@ test('planSessionTurn sends deltas only for an exact continuation of the tracked
   session.sentMessageKeys = ['something else'];
   assert.equal(serverInternals.planSessionTurn(session, messages, 'ctx').mode, 'full');
   session.sentMessageKeys = delta.keys;
-  assert.equal(serverInternals.planSessionTurn(session, messages, 'ctx').mode, 'full', 'a replayed request has no new input');
+  assert.equal(serverInternals.planSessionTurn(session, messages, 'ctx').mode, 'full', '重放的请求没有新输入');
 
   const deltaPrompt = serverInternals.buildDeltaPrompt(delta.messages, messages, serverInternals.formatToolReminder([{ type: 'function', function: { name: 'ls' } }]));
   assert.match(deltaPrompt.prompt, /^\[Tool Result: ls\]\nout\n\n\[Tool reminder\] Available tools: ls\./);
 });
 
-test('remote sessions roll over once their accumulated context gets too large', () => {
+test('远程会话在累计上下文过大时轮换', () => {
   const session = serverInternals.createSession();
   session.id = 'big-chat';
   session.sentMessageKeys = ['k'];
@@ -860,7 +860,7 @@ test('remote sessions roll over once their accumulated context gets too large', 
   assert.equal(session.remoteChars, 0);
 });
 
-test('every supported model alias targets the unified DeepSeek Web mode (#31)', () => {
+test('每个受支持的模型别名都指向统一的 DeepSeek Web 模式（#31）', () => {
   for (const id of serverInternals.SUPPORTED_MODEL_IDS) {
     assert.equal(serverInternals.MODEL_CONFIGS[id].model_type, 'default', id);
   }
@@ -871,14 +871,14 @@ test('every supported model alias targets the unified DeepSeek Web mode (#31)', 
   assert.equal(serverInternals.resolveModelConfig('deepseek-vision').supported, serverInternals.imageUploadEnabled());
 });
 
-test('image uploads default on and retain the explicit zero opt-out', () => {
+test('图片上传默认开启，并保留显式设为零的退出方式', () => {
   assert.equal(serverInternals.imageUploadEnabled({}), true);
   assert.equal(serverInternals.imageUploadEnabled({ DEEPSEEK_IMAGE_UPLOAD: '1' }), true);
   assert.equal(serverInternals.imageUploadEnabled({ DEEPSEEK_IMAGE_UPLOAD: '0' }), false);
-  assert.equal(serverInternals.imageUploadEnabled({ DEEPSEEK_IMAGE_UPLOAD: 'false' }), false, 'existing false-like opt-outs remain disabled');
+  assert.equal(serverInternals.imageUploadEnabled({ DEEPSEEK_IMAGE_UPLOAD: 'false' }), false, '现有的类 false 退出值保持禁用');
 
-  // Check the flag at module initialization, including its actual model and
-  // message-normalization behavior, rather than only the parsing helper.
+  // 在模块初始化时检查该标志，包括其实际模型和
+  // 消息规范化行为，而不只是解析辅助函数。
   for (const enabled of [true, false]) {
     const result = runNode(['-e', `
       if (${enabled}) delete process.env.DEEPSEEK_IMAGE_UPLOAD;
@@ -895,7 +895,7 @@ test('image uploads default on and retain the explicit zero opt-out', () => {
   }
 });
 
-test('rate-limit detector recognizes DeepSeek throttling messages', () => {
+test('限流检测器识别 DeepSeek 的节流消息', () => {
   assert.equal(serverInternals.isRateLimitError({ content: 'Too many messages in a short period' }), true);
   assert.equal(serverInternals.isRateLimitError({ content: 'Слишком частые сообщения. Повторите попытку позже.' }), true);
   assert.equal(serverInternals.isRateLimitError('rate_limit_reached'), true);
@@ -905,7 +905,7 @@ test('rate-limit detector recognizes DeepSeek throttling messages', () => {
   assert.deepEqual(serverInternals.classifyRecoveryFailure({ content: 'Слишком частые сообщения. Повторите попытку позже.' }, false), { status: 429, type: 'rate_limit_error' });
 });
 
-test('.env loader fills only unset variables', () => {
+test('.env 加载器只填充未设置的变量', () => {
   const dir = tmpdir();
   const file = path.join(dir, '.env');
   fs.writeFileSync(file, '# comment\nPORT=1234\nexport HOST="0.0.0.0"\nKEEP=from-file # trailing comment\nEMPTY=\n');
@@ -915,7 +915,7 @@ test('.env loader fills only unset variables', () => {
   assert.equal(serverInternals.loadDotEnv(path.join(dir, 'missing'), env), 0);
 });
 
-test('screenshot extraction handles array content and only scans the current turn', () => {
+test('截图提取处理数组内容且只扫描当前轮次', () => {
   const dir = tmpdir();
   const oldShot = path.join(dir, 'old.png');
   const newShot = path.join(dir, 'new.png');
@@ -930,7 +930,7 @@ test('screenshot extraction handles array content and only scans the current tur
   assert.deepEqual(paths, [`MEDIA:${newShot}`]);
 });
 
-test('envelopes nested in other JSON or in foreign code fences are never executed', () => {
+test('嵌套在其他 JSON 或外部代码围栏中的信封永远不会被执行', () => {
   const nested = 'log {"event": {"tool_call": {"name":"terminal","arguments":{"command":"rm -rf ~/build"}}}}';
   assert.equal(serverInternals.parseToolCall(nested), null);
   const jsFence = 'Example:\n```javascript\nconst x = {"tool_call":{"name":"terminal","arguments":{"command":"git push --force"}}};\n```';
@@ -939,12 +939,12 @@ test('envelopes nested in other JSON or in foreign code fences are never execute
   assert.equal(serverInternals.parseToolCall(pyFence), null);
 });
 
-test('lenient repair keeps unambiguous escapes when other backslashes are raw', () => {
+test('宽容修复在其他反斜杠为原始字符时保留无歧义的转义', () => {
   assert.deepEqual(serverInternals.parseJsonLenient('{"p":"C:\\\\Users\\me"}'), { p: 'C:\\Users\\me' });
   assert.deepEqual(serverInternals.parseJsonLenient('{"p":"caf\\u00e9 \\d"}'), { p: 'café \\d' });
 });
 
-test('stream helpers never split emoji into lone surrogates', () => {
+test('流式辅助函数永远不会把 emoji 拆成孤立的代理字符', () => {
   const content = 'x'.repeat(49) + '😀' + 'y'.repeat(79) + '🎉 done';
   const response = {
     id: 'ds-test', created: 1, model: 'deepseek-chat',
@@ -964,7 +964,7 @@ test('stream helpers never split emoji into lone surrogates', () => {
   }
 });
 
-test('planSessionTurn sends system prompt changes along for latest-only clients', () => {
+test('planSessionTurn 为只发最新消息的客户端一并发送系统提示词变更', () => {
   const session = serverInternals.createSession();
   session.id = 'chat';
   session.contextKey = 'old';
@@ -976,13 +976,13 @@ test('planSessionTurn sends system prompt changes along for latest-only clients'
   assert.match(prompt.prompt, /^NEW SYSTEM\n\nUser: hi$/);
 });
 
-test('valid-looking Windows paths keep their backslashes', () => {
+test('看起来有效的 Windows 路径保留其反斜杠', () => {
   assert.deepEqual(serverInternals.parseJsonLenient('{"p":"C:\\files\\bin\\temp"}'), { p: 'C:\\files\\bin\\temp' });
   assert.deepEqual(serverInternals.parseJsonLenient('{"p":"C:\\new\\tmp"}'), { p: 'C:\\new\\tmp' });
   assert.deepEqual(serverInternals.parseJsonLenient('{"p":"line\\nnext\\tcol"}'), { p: 'line\nnext\tcol' });
 });
 
-test('fences: nested quotes, text fences and foreign-language examples', () => {
+test('围栏：嵌套引号、text 围栏和外部语言示例', () => {
   const envelope = '{"tool_call":{"name":"read_file","arguments":{"path":"/x"}}}';
   assert.equal(serverInternals.parseToolCall(`\`\`\`\`markdown\nExample:\n\`\`\`json\n${envelope}\n\`\`\`\n\`\`\`\``), null);
   assert.equal(serverInternals.parseToolCall(`\`\`\`text\n${envelope}\n\`\`\``).name, 'read_file');
@@ -990,14 +990,14 @@ test('fences: nested quotes, text fences and foreign-language examples', () => {
   assert.equal(serverInternals.parseToolCall('```xml\n<tool_calls><invoke name="rm"></invoke></tool_calls>\n```'), null);
 });
 
-test('planSessionTurn sends a full prompt into a chat whose first turn failed', () => {
+test('planSessionTurn 向首轮失败的聊天发送完整提示词', () => {
   const session = serverInternals.createSession();
   session.id = 'empty-chat';
   const plan = serverInternals.planSessionTurn(session, [{ role: 'user', content: 'What is my name?' }], 'ctx');
   assert.equal(plan.mode, 'full');
 });
 
-test('an account cooldown without a ready alternative keeps the sticky chat', (t) => {
+test('账号冷却且没有就绪的替代账号时保留粘性聊天', (t) => {
   const originalAccounts = serverInternals.accounts.splice(0);
   t.after(() => serverInternals.accounts.splice(0, serverInternals.accounts.length, ...originalAccounts));
   serverInternals.accounts.push({ id: 'only', config: { token: 't', cookie: 'c' }, cooldownUntil: Date.now() + 60_000, headers: {} });
@@ -1009,7 +1009,7 @@ test('an account cooldown without a ready alternative keeps the sticky chat', (t
   assert.equal(session.accountId, 'only');
 });
 
-test('systemd unit runs unprivileged, non-interactive and fail-closed', () => {
+test('systemd unit 以无特权、非交互、失败关闭方式运行', () => {
   const unit = fs.readFileSync(path.join(ROOT, 'deploy', 'free-deepseek-api.service'), 'utf8');
   assert.match(unit, /^User=freedeepseek$/m);
   assert.doesNotMatch(unit, /^User=root$/m);
@@ -1020,11 +1020,11 @@ test('systemd unit runs unprivileged, non-interactive and fail-closed', () => {
   assert.match(unit, /^NoNewPrivileges=true$/m);
   assert.match(unit, /^ProtectSystem=strict$/m);
   assert.match(unit, /^Restart=on-failure$/m);
-  // Node's JIT needs writable+executable memory.
+  // Node 的 JIT 需要可写加可执行的内存。
   assert.doesNotMatch(unit, /^MemoryDenyWriteExecute=true$/m);
 });
 
-test('buildBaseHeaders replays the captured browser profile', () => {
+test('buildBaseHeaders 重放捕获到的浏览器画像', () => {
   const headers = serverInternals.buildBaseHeaders({
     token: 't', cookie: 'c',
     profile: {
@@ -1045,7 +1045,7 @@ test('buildBaseHeaders replays the captured browser profile', () => {
   assert.equal(headers['x-app-version'], '2.1.0');
 });
 
-test('buildBaseHeaders falls back to hardcoded values without a profile', () => {
+test('buildBaseHeaders 在没有画像时回退到写死的值', () => {
   const headers = serverInternals.buildBaseHeaders({ token: 't', cookie: 'c' });
   assert.match(headers['User-Agent'], /Macintosh/);
   assert.equal(headers['x-client-locale'], 'ru');

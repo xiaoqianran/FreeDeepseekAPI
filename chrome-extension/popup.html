@@ -25,23 +25,23 @@
   </style>
 </head>
 <body>
-  <h1>🔑 DeepSeek Auth Exporter</h1>
-  <div class="sub">Export credentials for <code>FreeDeepseekAPI</code></div>
+  <h1>🔑 DeepSeek 登录凭证导出</h1>
+  <div class="sub">为以下项目导出登录凭证： <code>FreeDeepseekAPI</code></div>
 
-  <div id="status" class="status warn">⏳ Loading...</div>
+  <div id="status" class="status warn">⏳ 加载中……</div>
 
   <div class="btn-row">
-    <button id="btnCollect" class="btn-primary">🔄 Collect from Tab</button>
-    <button id="btnCopy" class="btn-success">📋 Copy JSON</button>
-    <button id="btnSave" class="btn-warn">💾 Download File</button>
+    <button id="btnCollect" class="btn-primary">🔄 从标签页采集</button>
+    <button id="btnCopy" class="btn-success">📋 复制 JSON</button>
+    <button id="btnSave" class="btn-warn">💾 下载文件</button>
   </div>
 
   <div class="field">
-    <label>Export Preview → <code>deepseek-auth.json</code></label>
+    <label>导出预览 → <code>deepseek-auth.json</code></label>
     <div id="jsonPreview" class="json-display">{ }</div>
   </div>
 
-  <div class="detail" id="detail">Open chat.deepseek.com, then click Collect</div>
+  <div class="detail" id="detail">打开 chat.deepseek.com，然后点击“从标签页采集”</div>
 
   <script src="popup.js"></script>
 </body>

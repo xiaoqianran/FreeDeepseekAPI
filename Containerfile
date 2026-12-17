@@ -10,8 +10,8 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-# FreeDeepseekAPI has no npm dependencies. Copy only the files needed by the
-# non-interactive proxy; browser auth helpers and credentials stay on the host.
+# FreeDeepseekAPI 没有 npm 依赖。只复制非交互代理所需的文件；
+# 浏览器 auth 助手和登录凭证留在宿主机上。
 COPY --chown=1000:1000 package.json server.js ./
 COPY --chown=1000:1000 lib/pow.js lib/env.js ./lib/
 

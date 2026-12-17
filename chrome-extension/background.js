@@ -1,10 +1,10 @@
-// DeepSeek Auth Exporter — Background Service Worker
-// Reads cookies from Chrome, forwards content-script localStorage data.
+// DeepSeek 登录凭证导出 — 后台 Service Worker
+// 从 Chrome 读取 cookie，转发内容脚本的 localStorage 数据。
 
 const STORAGE_KEY = 'deepseek_auth';
 
-// Read every deepseek.com cookie (the Web API expects the full browser cookie
-// header, not just ds_session_id/smidV2).
+// 读取全部 deepseek.com cookie（Web API 期望完整的浏览器 cookie
+// 请求头，不只是 ds_session_id/smidV2）。
 async function readCookies() {
   const cookies = await new Promise((resolve) =>
     chrome.cookies.getAll({ domain: 'deepseek.com' }, resolve)
@@ -19,8 +19,8 @@ async function readCookies() {
   };
 }
 
-// DeepSeek keeps the bearer token in localStorage.userToken, usually as JSON
-// like {"value":"...","__version":"0"}.
+// DeepSeek 把 Bearer token 存在 localStorage.userToken 中，通常是形如
+// {"value":"...","__version":"0"} 的 JSON。
 function normalizeToken(raw) {
   if (!raw) return '';
   try {
@@ -33,7 +33,7 @@ function normalizeToken(raw) {
   return String(raw).trim();
 }
 
-// Read localStorage values via content script injection
+// 通过内容脚本注入读取 localStorage 值
 async function readLocalStorage(tabId) {
   const keys = ['userToken', 'hif_dliq', 'hif_leim'];
   try {
@@ -53,7 +53,7 @@ async function readLocalStorage(tabId) {
   }
 }
 
-// Find an open DeepSeek tab
+// 查找已打开的 DeepSeek 标签页
 function findDeepSeekTab() {
   return new Promise((resolve) => {
     chrome.tabs.query(
@@ -84,18 +84,18 @@ async function collectAndStore(tabId) {
   return merged;
 }
 
-// Message handler — popup requests
+// 消息处理 — 弹窗请求
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === 'collect') {
     findDeepSeekTab().then(async (tab) => {
       if (!tab) {
-        sendResponse({ success: false, error: 'No DeepSeek tab open' });
+        sendResponse({ success: false, error: '没有打开的 DeepSeek 标签页' });
         return;
       }
       const auth = await collectAndStore(tab.id);
       sendResponse({ success: true, auth });
     });
-    return true; // keep channel open for async
+    return true; // 保持通道打开以便异步回复
   }
 
   if (request.action === 'export') {

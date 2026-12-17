@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * OpenAI-compatible API server wrapping DeepSeek Web API
- * Supports BOTH streaming (SSE) and non-streaming modes
- * Includes tool calling: injects tool definitions into system prompt,
- * parses LLM text responses for TOOL_CALL patterns, returns OpenAI tool_calls format.
+ * 包装 DeepSeek Web API 的 OpenAI 兼容 API 服务器
+ * 同时支持流式（SSE）和非流式模式
+ * 包含工具调用：将工具定义注入系统提示词，
+ * 解析 LLM 文本响应中的 TOOL_CALL 模式，并返回 OpenAI 的 tool_calls 格式。
  * 
- * Per-agent sessions: each unique `user` field gets its own DeepSeek web session.
- * Auto-reset: sessions reset when message chain reaches 100 messages or age > 2 hours.
- * Listens on 127.0.0.1:9655 by default (HOST is configurable)
+ * 按智能体划分会话：每个唯一的 `user` 字段都有其专属的 DeepSeek Web 会话。
+ * 自动重置：消息链达到 100 条或存在超过 2 小时时，会话将重置。
+ * 默认监听 127.0.0.1:9655（HOST 可配置）
  */
 
 const http = require('http');
@@ -21,7 +21,7 @@ const { spawnSync } = require('child_process');
 const { solvePOW } = require('./lib/pow');
 const { loadDotEnv } = require('./lib/env');
 
-// Real environment variables always win over .env.
+// 真实环境变量始终优先于 .env。
 if (require.main === module) loadDotEnv(path.join(__dirname, '.env'));
 
 function envNumber(name, fallback, min = 0) {
@@ -30,20 +30,20 @@ function envNumber(name, fallback, min = 0) {
     return Number.isFinite(value) ? Math.max(min, value) : fallback;
 }
 
-// DeepSeek Web endpoints. Overridable for corporate mirrors and offline tests.
+// DeepSeek Web 端点。可覆盖，以支持企业镜像和离线测试。
 const DS_BASE_URL = String(process.env.DEEPSEEK_BASE_URL || 'https://chat.deepseek.com').replace(/\/+$/, '');
 function dsUrl(pathname) { return `${DS_BASE_URL}${pathname}`; }
 
-// Per-DeepSeek-request network timeout. Plain fetch() has NO default timeout, so a
-// stalled upstream would hang the inbound request (and pin the account) forever.
+// 每次 DeepSeek 请求的网络超时。普通 fetch() 没有默认超时，因此
+// 上游卡住会使入站请求无限期挂起（并一直占用账号）。
 const DS_FETCH_TIMEOUT_MS = envNumber('DEEPSEEK_FETCH_TIMEOUT_MS', 60000, 1000);
-// A completion is a long-lived SSE stream: thinking answers routinely take more
-// than a minute, so the stream is bounded by inactivity instead of total time.
+// 补全是长连接的 SSE 流：思考型回答通常需要超过
+// 一分钟，因此该流按不活跃时长而非总时长设限。
 const DS_STREAM_IDLE_TIMEOUT_MS = envNumber('DEEPSEEK_STREAM_IDLE_TIMEOUT_MS', DS_FETCH_TIMEOUT_MS, 1000);
 const DS_STREAM_MAX_MS = envNumber('DEEPSEEK_STREAM_MAX_MS', 10 * 60 * 1000, 1000);
-// While a streamed request has nothing to send yet (a tool turn is buffered,
-// or DeepSeek is slow to start), an SSE comment is written after this much
-// silence so clients and proxies do not drop the idle connection.
+// 流式请求尚无内容可发送时（工具回合被缓冲，
+// 或 DeepSeek 启动缓慢），在静默达到此时长后写入一条 SSE 注释，
+// 以免客户端和代理断开空闲连接。
 const STREAM_KEEPALIVE_MS = envNumber('DEEPSEEK_STREAM_KEEPALIVE_MS', 10000, 1000);
 function timeoutError(message) {
     const error = new Error(message);
@@ -51,8 +51,8 @@ function timeoutError(message) {
     return error;
 }
 
-// Makes `controller` follow an outer signal (the inbound request being
-// cancelled). Works on Node 18, which lacks AbortSignal.any.
+// 使 `controller` 跟随外部信号（入站请求被
+// 取消时）。适用于缺少 AbortSignal.any 的 Node 18。
 function followSignal(controller, signal) {
     if (!signal) return;
     if (signal.aborted) controller.abort(signal.reason);
@@ -60,11 +60,11 @@ function followSignal(controller, signal) {
 }
 
 function throwIfAborted(signal) {
-    if (signal?.aborted) throw signal.reason || new Error('request aborted');
+    if (signal?.aborted) throw signal.reason || new Error('请求已中止');
 }
 
-// Short JSON request (PoW, session create): bounded by DS_FETCH_TIMEOUT_MS
-// including the body, and cancelled together with the inbound request.
+// 短 JSON 请求（PoW、创建会话）：受 DS_FETCH_TIMEOUT_MS 限制，
+// 包括响应体，并与入站请求一同取消。
 function dsFetch(url, options = {}, timeoutMs = DS_FETCH_TIMEOUT_MS) {
     const controller = new AbortController();
     followSignal(controller, options.signal);
@@ -72,13 +72,13 @@ function dsFetch(url, options = {}, timeoutMs = DS_FETCH_TIMEOUT_MS) {
     return fetch(url, { ...options, signal: controller.signal });
 }
 
-// Starts a streaming completion request. The returned controller lets the SSE
-// reader enforce an idle timeout; options.signal (the inbound request) cancels
-// the upstream generation when the client disconnects.
+// 启动流式补全请求。返回的控制器让 SSE
+// 读取器可以强制执行空闲超时；options.signal（入站请求）会在
+// 客户端断开连接时取消上游生成。
 async function dsFetchStream(url, options = {}) {
     const controller = new AbortController();
     followSignal(controller, options.signal);
-    const connectTimer = setTimeout(() => controller.abort(timeoutError(`DeepSeek did not respond within ${DS_FETCH_TIMEOUT_MS}ms`)), DS_FETCH_TIMEOUT_MS);
+    const connectTimer = setTimeout(() => controller.abort(timeoutError(`DeepSeek 未在 ${DS_FETCH_TIMEOUT_MS}ms 内响应`)), DS_FETCH_TIMEOUT_MS);
     try {
         const resp = await fetch(url, { ...options, signal: controller.signal });
         resp.abortController = controller;
@@ -88,11 +88,11 @@ async function dsFetchStream(url, options = {}) {
     }
 }
 
-// Reads a (non-streaming) error body without trusting the upstream to finish
-// it: a stalled body must not pin the request, its session lock and its
-// concurrency slot forever.
+// 读取（非流式）错误响应体时不信任上游能将其完整发送：
+// 卡住的响应体不得无限期占用请求、其会话锁和
+// 并发槽位。
 async function readUpstreamText(resp, timeoutMs = DS_FETCH_TIMEOUT_MS) {
-    const timer = setTimeout(() => resp.abortController?.abort(timeoutError(`DeepSeek error body not received within ${timeoutMs}ms`)), timeoutMs);
+    const timer = setTimeout(() => resp.abortController?.abort(timeoutError(`DeepSeek 错误响应体未在 ${timeoutMs}ms 内收到`)), timeoutMs);
     try {
         return await resp.text();
     } catch (error) {
@@ -102,8 +102,8 @@ async function readUpstreamText(resp, timeoutMs = DS_FETCH_TIMEOUT_MS) {
     }
 }
 
-// Iterates a response body, aborting it after DS_STREAM_IDLE_TIMEOUT_MS without
-// data or DS_STREAM_MAX_MS overall.
+// 迭代响应体；若 DS_STREAM_IDLE_TIMEOUT_MS 内无
+// 数据或总时长超过 DS_STREAM_MAX_MS，则中止它。
 async function* readStreamWithTimeouts(resp) {
     const controller = resp.abortController;
     const body = resp.body;
@@ -112,9 +112,9 @@ async function* readStreamWithTimeouts(resp) {
     let idleTimer = null;
     const armIdle = () => {
         clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => controller.abort(timeoutError(`DeepSeek stream was idle for ${DS_STREAM_IDLE_TIMEOUT_MS}ms`)), DS_STREAM_IDLE_TIMEOUT_MS);
+        idleTimer = setTimeout(() => controller.abort(timeoutError(`DeepSeek 流已空闲 ${DS_STREAM_IDLE_TIMEOUT_MS}ms`)), DS_STREAM_IDLE_TIMEOUT_MS);
     };
-    const maxTimer = setTimeout(() => controller.abort(timeoutError(`DeepSeek stream exceeded ${DS_STREAM_MAX_MS}ms`)), DS_STREAM_MAX_MS);
+    const maxTimer = setTimeout(() => controller.abort(timeoutError(`DeepSeek 流时长超过 ${DS_STREAM_MAX_MS}ms`)), DS_STREAM_MAX_MS);
     armIdle();
     try {
         for await (const chunk of body) {
@@ -129,7 +129,7 @@ async function* readStreamWithTimeouts(resp) {
     }
 }
 
-const SERVER_HOST = os.hostname();  // Dynamic hostname detection
+const SERVER_HOST = os.hostname();  // 动态检测主机名
 const SERVER_PUBLIC_IP = (() => {
     try {
         const interfaces = os.networkInterfaces();
@@ -153,16 +153,16 @@ function loadProxyApiKey(env = process.env) {
     try {
         return fs.readFileSync(secretPath, 'utf8').trim();
     } catch (error) {
-        // A missing optional secret is equivalent to an unset key. Container
-        // deployments set REQUIRE_PROXY_API_KEY=1 and fail closed in main().
+        // 缺少可选密钥等同于未设置密钥。容器
+        // 部署会设置 REQUIRE_PROXY_API_KEY=1，并在 main() 中失败关闭。
         if (error.code === 'ENOENT') return '';
-        throw new Error(`Could not read PROXY_API_KEY_FILE (${secretPath}): ${error.message}`);
+        throw new Error(`无法读取 PROXY_API_KEY_FILE (${secretPath}): ${error.message}`);
     }
 }
 
 function requireProxyApiKey(key, required) {
     if (required && !key) {
-        throw new Error('PROXY_API_KEY is required. Set PROXY_API_KEY or mount a secret and set PROXY_API_KEY_FILE.');
+        throw new Error('必须设置 PROXY_API_KEY。请设置 PROXY_API_KEY，或挂载密钥并设置 PROXY_API_KEY_FILE。');
     }
 }
 
@@ -180,7 +180,7 @@ function printBanner() {
 ██      ██   ██ ██      ██      ██   ██ ██      ██      ██      ██  ██
 ██      ██   ██ ███████ ███████ ██████  ███████ ███████ ███████ ██   ██
 
-   FreeDeepseekAPI — API-прокси для DeepSeek Web Chat
+   FreeDeepseekAPI — DeepSeek Web Chat 的 API 代理
    ${formatWatermark()}
 `);
 }
@@ -197,9 +197,9 @@ function isProxyKeyMatch(suppliedKey, expectedKey) {
     return supplied.length === expected.length && crypto.timingSafeEqual(supplied, expected);
 }
 
-// Accepts the proxy key as `Authorization: Bearer <key>` (OpenAI clients,
-// Claude Code's ANTHROPIC_AUTH_TOKEN) or as `x-api-key: <key>` (Anthropic
-// SDKs and ANTHROPIC_API_KEY).
+// 接受以 `Authorization: Bearer <key>` 形式提供的代理密钥（OpenAI 客户端、
+// Claude Code 的 ANTHROPIC_AUTH_TOKEN），或以 `x-api-key: <key>` 形式提供（Anthropic
+// SDK 和 ANTHROPIC_API_KEY）。
 function isProxyAuthorized(authorization, expectedKey = PROXY_API_KEY, apiKeyHeader = undefined) {
     if (!expectedKey) return true;
     if (typeof authorization === 'string' && authorization.startsWith('Bearer ')
@@ -229,7 +229,7 @@ function normalizeOrigin(origin) {
 }
 
 function isBrowserOriginAllowed(origin, allowedOrigins = PROXY_CORS_ORIGINS) {
-    if (!origin) return true; // curl, SDKs, and other non-browser clients
+    if (!origin) return true; // curl、SDK 及其他非浏览器客户端
     const normalized = normalizeOrigin(origin);
     if (allowedOrigins.has(normalized)) return true;
     try {
@@ -248,28 +248,28 @@ function setCorsResponseHeaders(res) {
     res.setHeader('Access-Control-Expose-Headers', CONTEXT_COMPACTED_HEADER);
 }
 function markContextCompacted(res) {
-    // A live stream may already have sent its headers.
+    // 实时流可能已经发送了其响应头。
     if (!res.headersSent) res.setHeader(CONTEXT_COMPACTED_HEADER, 'true');
 }
 
-// === Per-Agent Session Store ===
-const sessions = new Map();  // keyed by agent ID (from `user` field)
+// === 按智能体划分的会话存储 ===
+const sessions = new Map();  // 以智能体 ID 为键（来自 `user` 字段）
 const MAX_HISTORY_LENGTH = 15;
 const MAX_HISTORY_CHARS = 10000;
-const MAX_HISTORY_ENTRY_CHARS = 2000;  // per stored assistant answer
-const MAX_MESSAGE_DEPTH = 100;  // auto-reset after this many messages
-const SESSION_TTL_MS = 2 * 60 * 60 * 1000;  // 2 hours
+const MAX_HISTORY_ENTRY_CHARS = 2000;  // 每条已存储的助手回答
+const MAX_MESSAGE_DEPTH = 100;  // 达到此消息数后自动重置
+const SESSION_TTL_MS = 2 * 60 * 60 * 1000;  // 2 小时
 
-// === DeepSeek Web API Config — loaded from external config file ===
+// === DeepSeek Web API 配置 — 从外部配置文件加载 ===
 const DS_CONFIG_PATH = process.env.DEEPSEEK_AUTH_PATH || path.join(__dirname, 'deepseek-auth.json');
 const DEFAULT_ACCOUNT_COOLDOWN_MS = Number(process.env.DEEPSEEK_ACCOUNT_COOLDOWN_MS || 10 * 60 * 1000);
 let DS_CONFIG = {};
 let dsHeaders = {};
 const accounts = [];
 let accountRoundRobin = 0;
-let inFlight = 0;  // concurrent in-flight completions (backpressure cap)
-// Overall wall-clock budget for one inbound request (caps the retry/continuation
-// loops), max concurrent completions, and the empty-response retry cap.
+let inFlight = 0;  // 并发进行中的补全（背压上限）
+// 单个入站请求的总体实际耗时预算（限制重试/续写
+// 循环）、最大并发补全数，以及空响应重试上限。
 const REQUEST_DEADLINE_MS = Number(process.env.DEEPSEEK_REQUEST_DEADLINE_MS || 120000);
 const MAX_CONCURRENT = Number(process.env.DEEPSEEK_MAX_CONCURRENT || 24);
 const configuredEmptyRetries = Number(process.env.DEEPSEEK_MAX_RETRIES);
@@ -281,37 +281,37 @@ const configuredPromptChars = Number(process.env.DEEPSEEK_MAX_PROMPT_CHARS);
 const MAX_UPSTREAM_PROMPT_CHARS = Number.isFinite(configuredPromptChars)
     ? Math.max(MIN_UPSTREAM_PROMPT_CHARS, Math.floor(configuredPromptChars))
     : 80000;
-// Upper bound for everything one remote DeepSeek chat has accumulated (prompts
-// plus answers). Past it the next turn starts a fresh chat with a compacted
-// prompt: very long Web chats overflow and make the model drift off the tool
-// protocol (#23, #30).
+// 单个远程 DeepSeek 对话累积全部内容的上限（提示词
+// 加回答）。超过后，下一回合将以压缩后的提示词开启新对话：
+// 过长的 Web 对话会溢出，并使模型偏离工具
+// 协议（#23、#30）。
 const MAX_SESSION_CONTEXT_CHARS = Math.max(
     MAX_UPSTREAM_PROMPT_CHARS,
     Math.floor(envNumber('DEEPSEEK_MAX_SESSION_CHARS', MAX_UPSTREAM_PROMPT_CHARS * 3, MIN_UPSTREAM_PROMPT_CHARS)),
 );
-// Short cooldown for an account that DeepSeek throttled inside the stream
-// ("too many messages"); HTTP 401/403/429 keep DEEPSEEK_ACCOUNT_COOLDOWN_MS.
+// DeepSeek 在流内对账号限流时的短暂冷却；
+// （"too many messages"）；HTTP 401/403/429 仍使用 DEEPSEEK_ACCOUNT_COOLDOWN_MS。
 const RATE_LIMIT_COOLDOWN_MS = envNumber('DEEPSEEK_RATE_LIMIT_COOLDOWN_MS', 60 * 1000, 1000);
 const DS_CLIENT_VERSION = process.env.DEEPSEEK_CLIENT_VERSION || '2.0.0';
-// Image understanding: DeepSeek Web reads images uploaded through its file
-// API and referenced by ref_file_ids. Live image upload/status/reference flow
-// was verified on 2026-10-07. Keep the opt-out explicit for deployments that
-// need to prevent upstream image uploads.
+// 图像理解：DeepSeek Web 会读取通过其文件
+// API 上传并由 ref_file_ids 引用的图像。真实的图像上传/状态/引用流程
+// 已于 2026-10-07 验证。对于需要阻止上游图像上传的部署，
+// 请保留显式的退出选项。
 function imageUploadEnabled(env = process.env) {
     const value = env.DEEPSEEK_IMAGE_UPLOAD;
     return value === undefined ? true : isTruthy(String(value));
 }
 const IMAGE_UPLOAD_ENABLED = imageUploadEnabled();
 const MAX_IMAGES_PER_REQUEST = Math.floor(envNumber('DEEPSEEK_MAX_IMAGES', 4, 1));
-// A 10 MB request body carries at most ~7.5 MB of base64-decoded images.
+// 10 MB 的请求体最多可携带约 7.5 MB 经 base64 解码的图像。
 const MAX_IMAGE_BYTES = Math.floor(envNumber('DEEPSEEK_MAX_IMAGE_BYTES', 7 * 1024 * 1024, 1024));
 const DS_FILE_TIMEOUT_MS = envNumber('DEEPSEEK_FILE_TIMEOUT_MS', 60000, 1000);
 const DS_FILE_POLL_MS = envNumber('DEEPSEEK_FILE_POLL_MS', 1000, 50);
 const COMPLETION_PATH = '/api/v0/chat/completion';
 const FILE_UPLOAD_PATH = '/api/v0/file/upload_file';
 function buildBaseHeaders(config = DS_CONFIG) {
-    // Browser profile captured at login time (scripts/deepseek_chrome_auth.js).
-    // Falls back to the previous hardcoded values for old auth files.
+    // 登录时捕获的浏览器画像（scripts/deepseek_chrome_auth.js）。
+    // 旧版认证文件则回退到之前硬编码的值。
     const profile = (config && typeof config.profile === 'object' && config.profile) || {};
     const pick = (value, fallback) => {
         const text = typeof value === 'number' ? String(value) : value;
@@ -334,7 +334,7 @@ function buildBaseHeaders(config = DS_CONFIG) {
         "Cookie": config.cookie || '',
         "Content-Type": "application/json",
     };
-    // Optional headers: only sent when the real browser sent them too.
+    // 可选请求头：仅当真实浏览器也发送了它们时才发送。
     const optional = {
         "Accept-Language": profile.acceptLanguage,
         "sec-ch-ua": profile.secChUa,
@@ -355,7 +355,7 @@ function discoverAuthPaths() {
                 .sort()
                 .map(f => path.join(process.env.DEEPSEEK_AUTH_DIR, f));
         } catch (e) {
-            console.error(`[DS-API] Could not read DEEPSEEK_AUTH_DIR: ${e.message}`);
+            console.error(`[DS-API] 无法读取 DEEPSEEK_AUTH_DIR： ${e.message}`);
             return [];
         }
     }
@@ -374,17 +374,17 @@ function loadDeepSeekConfig({ fatal = true } = {}) {
             const id = `account_${accounts.length + 1}`;
             accounts.push({ id, file, config, headers: buildBaseHeaders(config), cooldownUntil: 0, failures: 0, lastUsedAt: 0 });
         } catch (e) {
-            console.error(`[DS-API] Could not load auth config ${file}: ${e.message}`);
+            console.error(`[DS-API] 无法加载认证配置 ${file}: ${e.message}`);
         }
     }
     DS_CONFIG = accounts[0]?.config || {};
     dsHeaders = accounts[0]?.headers || buildBaseHeaders({});
     if (accounts.length > 0) {
-        console.log(`[DS-API] Loaded ${accounts.length} auth account(s): ${accounts.map(a => a.id).join(', ')}`);
+        console.log(`[DS-API] 已加载 ${accounts.length} 个认证账号： ${accounts.map(a => a.id).join(', ')}`);
         return true;
     }
     if (fatal) {
-        console.error(`[DS-API] FATAL: Could not load any auth config. Expected ${paths.join(', ') || DS_CONFIG_PATH}`);
+        console.error(`[DS-API] 致命错误：无法加载任何认证配置。预期路径为 ${paths.join(', ') || DS_CONFIG_PATH}`);
         process.exit(1);
     }
     return false;
@@ -408,10 +408,10 @@ function selectAccountForSession(session) {
     }
     const ready = accounts.filter(a => a.config.token && a.config.cookie && a.cooldownUntil <= now);
     if (ready.length > 0 && session.accountId) {
-        // A DeepSeek chat_session belongs to the auth account that created it.
-        // If that account disappeared, lost credentials, or is cooling down,
-        // never reuse its session id under a different account. While no
-        // other account is ready the chat is kept for when its account returns.
+        // DeepSeek chat_session 属于创建它的认证账号。
+        // 如果该账号已消失、凭证已失效或正在冷却，
+        // 绝不要在另一个账号下复用其会话 id。当没有
+        // 其他可用账号时，将保留该对话，等待其账号恢复。
         resetRemoteSession(session);
         session.accountId = null;
     }
@@ -419,13 +419,13 @@ function selectAccountForSession(session) {
         const waiting = accounts.filter(a => a.config.token && a.config.cookie).sort((a, b) => a.cooldownUntil - b.cooldownUntil)[0];
         if (waiting) {
             const waitSec = Math.max(1, Math.ceil((waiting.cooldownUntil - now) / 1000));
-            // Tagged so the request handler returns 429 + Retry-After instead of a
-            // generic 500 (integrator backoff keys on the status code, not the text).
-            const err = new Error(`All DeepSeek auth accounts are cooling down. Retry in ~${waitSec}s or import a fresh account with npm run auth:import.`);
+            // 加以标记，使请求处理程序返回 429 + Retry-After，而不是
+            // 通用 500（集成方的退避依据是状态码，而非文本）。
+            const err = new Error(`所有 DeepSeek 认证账号都在冷却中。请在约 ${waitSec} 秒后重试，或使用 npm run auth:import 导入新账号。`);
             err.status = 429; err.retryAfter = waitSec; err.type = 'rate_limit';
             throw err;
         }
-        const noAuth = new Error('No valid DeepSeek auth accounts. Run npm run auth or npm run auth:import.');
+        const noAuth = new Error('没有有效的 DeepSeek 认证账号。请运行 npm run auth 或 npm run auth:import。');
         noAuth.status = 503; noAuth.type = 'no_auth';
         throw noAuth;
     }
@@ -434,9 +434,9 @@ function selectAccountForSession(session) {
     session.accountId = account.id;
     return account;
 }
-// Parse a Retry-After header value into a cooldown duration in ms, or null if
-// absent/unparseable. Supports both forms: delta-seconds (e.g. "120") and an
-// HTTP-date (e.g. "Wed, 21 Oct 2025 07:28:00 GMT"). Clamped to >= 1s.
+// 将 Retry-After 响应头的值解析为以毫秒计的冷却时长；若缺失或
+// 无法解析则返回 null。支持两种形式：增量秒数（例如 "120"）和
+// HTTP 日期（例如 "Wed, 21 Oct 2025 07:28:00 GMT"）。下限为 1 秒。
 function parseRetryAfterMs(retryAfterRaw) {
     if (!retryAfterRaw) return null;
     const raw = String(retryAfterRaw).trim();
@@ -449,18 +449,18 @@ function markAccountFailure(account, status, reason = '', retryAfterRaw = null, 
     if (!account) return;
     account.failures++;
     if ([401, 403, 429].includes(Number(status))) {
-        // On 429, honor a valid Retry-After header (seconds or HTTP-date) when present;
-        // otherwise fall back to the fixed env-configured cooldown.
+        // 出现 429 时，若存在有效的 Retry-After 响应头（秒数或 HTTP 日期）则遵循它；
+        // 否则回退到环境变量配置的固定冷却时长。
         const retryMs = Number(status) === 429 ? parseRetryAfterMs(retryAfterRaw) : null;
         const cooldownMs = retryMs != null ? retryMs : fallbackCooldownMs;
         account.cooldownUntil = Date.now() + cooldownMs;
-        console.log(`[account:${account.id}] cooldown for ${Math.round(cooldownMs / 1000)}s after HTTP ${status}${reason ? ` (${reason})` : ''}${retryMs != null ? ' (Retry-After)' : ''}`);
+        console.log(`[account:${account.id}] 在 HTTP ${status} 后冷却 ${Math.round(cooldownMs / 1000)} 秒${reason ? ` (${reason})` : ''}${retryMs != null ? ' (Retry-After)' : ''}`);
     }
 }
 function hasOtherReadyAccount(accountId, now = Date.now()) {
     return accounts.some(a => a.id !== accountId && a.config.token && a.config.cookie && a.cooldownUntil <= now);
 }
-// Errors after which the same request can be replayed on another account.
+// 出现这类错误后，可在另一个账号上重放同一请求。
 function isAccountLevelError(error) {
     return [401, 403, 429].includes(Number(error?.status));
 }
@@ -471,7 +471,7 @@ async function readDeepSeekJsonResponse(resp, label, account) {
         try { json = JSON.parse(text); }
         catch (e) {
             markAccountFailure(account, resp.status, label);
-            throw new Error(`DeepSeek returned non-JSON ${label} response (HTTP ${resp.status}). Run npm run doctor. First chars: ${text.substring(0, 120)}`);
+            throw new Error(`DeepSeek 返回了非 JSON 的${label}响应（HTTP ${resp.status}）。请运行 npm run doctor。开头字符： ${text.substring(0, 120)}`);
         }
     }
     if (!resp.ok) markAccountFailure(account, resp.status, label);
@@ -490,12 +490,12 @@ function createSession() {
         accountId: null,
         history: [],
         lastActivityAt: Date.now(),
-        // Fingerprints of the client messages already present in the remote
-        // chat and of the system prompt/tools it was started with. They let a
-        // follow-up request send only its new messages (see planSessionTurn).
+        // 已存在于远程对话中的客户端消息的指纹，
+        // 以及启动该对话时所用系统提示词/工具的指纹。它们使后续
+        // 请求只需发送其新消息（见 planSessionTurn）。
         sentMessageKeys: [],
         contextKey: null,
-        // Approximate size of everything the remote chat holds.
+        // 远程对话所含全部内容的近似大小。
         remoteChars: 0,
         busy: false,
     };
@@ -514,8 +514,8 @@ function resetRemoteSession(session) {
     session.sentMessageKeys = [];
     session.contextKey = null;
     session.remoteChars = 0;
-    // Keep local recovery history and the sticky account assignment. A remote
-    // chat can be unhealthy without invalidating either of those local hints.
+    // 保留本地恢复历史和固定的账号分配。远程
+    // 对话可能不健康，但这并不使这两个本地提示失效。
     return failed;
 }
 
@@ -538,36 +538,36 @@ function getOrCreateAgentSession(agentId) {
     return session;
 }
 
-// Evict idle sessions so the Map (keyed by client IP / user id) can't grow without
-// bound on a long-running process. Drops entries untouched for 2× the session TTL.
+// 淘汰空闲会话，以免 Map（以客户端 IP / 用户 id 为键）在长期运行的进程中
+// 无界增长。删除超过会话 TTL 2 倍时间未被触及的条目。
 function sweepIdleSessions(maxIdleMs = SESSION_TTL_MS * 2) {
     const now = Date.now();
     let removed = 0;
     for (const [agentId, session] of sessions) {
         if (now - (session.lastActivityAt || 0) > maxIdleMs) { sessions.delete(agentId); removed++; }
     }
-    if (removed) console.log(`[DS-API] swept ${removed} idle session(s); ${sessions.size} remain`);
+    if (removed) console.log(`[DS-API] 已清理 ${removed} 个空闲会话；剩余 ${sessions.size} 个`);
     return removed;
 }
 
-// solvePOW() lives in lib/pow (compiled-module cache + WASM-fetch timeout),
-// shared with client.js. Called as solvePOW(challenge, wasmUrl).
+// solvePOW() 位于 lib/pow（编译模块缓存 + WASM 获取超时），
+// 与 client.js 共用。调用形式为 solvePOW(challenge, wasmUrl)。
 
-// DeepSeek Web merged its “Быстрый” (Instant), “Эксперт” (Expert) and
-// “Распознавание” (Vision) modes into a single unified mode on 2026-09-10 and
-// retired V4 Pro on 2026-09-14 (#31). Every request now goes to the same
-// model_type; only the “DeepThink” (thinking_enabled) and “Search”
-// (search_enabled) toggles remain. The old aliases stay accepted so existing
-// client configs keep working. DEEPSEEK_MODEL_TYPE overrides the model_type
-// sent upstream; set it to an empty value to omit the field entirely.
+// DeepSeek Web 已于 2026-09-10 将其“快速”、“专家”和
+// “识别”模式合并为单一的统一模式，并
+// 于 2026-09-14 停用了 V4 Pro（#31）。现在每个请求都使用相同的
+// model_type；只剩下“DeepThink”（thinking_enabled）和“Search”
+// （search_enabled）两个开关。旧别名仍被接受，以便现有
+// 客户端配置继续工作。DEEPSEEK_MODEL_TYPE 可覆盖发送到上游的
+// model_type；将其设为空值则完全省略该字段。
 const DEEPSEEK_MODEL_TYPE = String(process.env.DEEPSEEK_MODEL_TYPE ?? 'default').trim();
-const UNIFIED_REAL_MODEL = 'DeepSeek-V4.1-Flash (DeepSeek Web unified mode)';
+const UNIFIED_REAL_MODEL = 'DeepSeek-V4.1-Flash（DeepSeek Web 统一模式）';
 
 function unifiedModel({ thinking = false, search = false, legacy = null } = {}) {
     let realModel = UNIFIED_REAL_MODEL;
     if (thinking) realModel += ' + DeepThink';
-    if (search) realModel += ' + web search';
-    if (legacy) realModel += `; legacy alias: ${legacy}`;
+    if (search) realModel += ' + 联网搜索';
+    if (legacy) realModel += `；旧别名：${legacy}`;
     return {
         model_type: DEEPSEEK_MODEL_TYPE,
         thinking_enabled: thinking,
@@ -584,25 +584,25 @@ const MODEL_CONFIGS = {
     'deepseek-default': unifiedModel(),
     'deepseek-v4-flash': unifiedModel(),
     'deepseek-v4.1-flash': unifiedModel(),
-    'deepseek-v3': unifiedModel({ legacy: 'V3 is no longer served by DeepSeek Web' }),
+    'deepseek-v3': unifiedModel({ legacy: 'V3 已不再由 DeepSeek Web 提供' }),
     'deepseek-reasoner': unifiedModel({ thinking: true }),
-    'deepseek-r1': unifiedModel({ thinking: true, legacy: 'R1-compatible name for DeepThink' }),
+    'deepseek-r1': unifiedModel({ thinking: true, legacy: 'DeepThink 的 R1 兼容名称' }),
     'deepseek-chat-search': unifiedModel({ search: true }),
     'deepseek-default-search': unifiedModel({ search: true }),
     'deepseek-reasoner-search': unifiedModel({ thinking: true, search: true }),
-    'deepseek-r1-search': unifiedModel({ thinking: true, search: true, legacy: 'R1-compatible name for DeepThink' }),
-    // Expert mode and V4 Pro are gone; DeepSeek points former Expert users at
-    // DeepThink, and routes V4 Pro traffic to V4.1 Flash.
-    'deepseek-expert': unifiedModel({ thinking: true, legacy: 'Expert mode was merged into the unified mode' }),
-    'deepseek-v4-pro': unifiedModel({ thinking: true, legacy: 'V4 Pro was retired; served by V4.1 Flash' }),
-    'deepseek-expert-search': unifiedModel({ thinking: true, search: true, legacy: 'Expert mode was merged into the unified mode' }),
+    'deepseek-r1-search': unifiedModel({ thinking: true, search: true, legacy: 'DeepThink 的 R1 兼容名称' }),
+    // 专家模式和 V4 Pro 已取消；DeepSeek 将原专家模式用户引导至
+    // DeepThink，并将 V4 Pro 的流量路由到 V4.1 Flash。
+    'deepseek-expert': unifiedModel({ thinking: true, legacy: '专家模式已合并到统一模式' }),
+    'deepseek-v4-pro': unifiedModel({ thinking: true, legacy: 'V4 Pro 已停用；由 V4.1 Flash 提供服务' }),
+    'deepseek-expert-search': unifiedModel({ thinking: true, search: true, legacy: '专家模式已合并到统一模式' }),
     'deepseek-vision': {
-        ...unifiedModel({ legacy: 'Vision mode was merged into the unified mode' }),
+        ...unifiedModel({ legacy: '识别模式已合并到统一模式' }),
         capabilities: { reasoning: false, web_search: false, files: true, vision: true },
         supported: IMAGE_UPLOAD_ENABLED,
         unavailable_reason: IMAGE_UPLOAD_ENABLED
             ? undefined
-            : 'Image upload is disabled. Set DEEPSEEK_IMAGE_UPLOAD=1 to send images to the DeepSeek Web unified mode.',
+            : '图像上传已禁用。设置 DEEPSEEK_IMAGE_UPLOAD=1 即可向 DeepSeek Web 统一模式发送图像。',
     },
 };
 
@@ -641,7 +641,7 @@ function createUpstreamHttpError(status, body = '', retryAfter = null) {
     const type = code === 429
         ? 'rate_limit_error'
         : ((code === 401 || code === 403) ? 'authentication_error' : 'upstream_http_error');
-    const error = new Error(`DeepSeek upstream HTTP ${code}${detail ? `: ${detail}` : ''}`);
+    const error = new Error(`DeepSeek 上游 HTTP ${code}${detail ? `: ${detail}` : ''}`);
     error.status = code;
     error.type = type;
     if (retryAfter) error.retryAfter = retryAfter;
@@ -680,8 +680,8 @@ function resolveModelConfig(model) {
 function isKnownModel(model) { return Object.prototype.hasOwnProperty.call(MODEL_CONFIGS, String(model || '').toLowerCase()); }
 function isSupportedModel(model) { return resolveModelConfig(model).supported === true; }
 
-// A PoW answer is bound to one completion request, so every completion
-// (including the one after a session recreate) solves a fresh challenge.
+// PoW 答案与单个补全请求绑定，因此每次补全
+// （包括重建会话后的那次）都要解一个新的挑战。
 async function createPowHeader(account, signal, targetPath = COMPLETION_PATH) {
     const cr = await dsFetch(dsUrl('/api/v0/chat/create_pow_challenge'), {
         method: 'POST', headers: account.headers, signal,
@@ -689,17 +689,17 @@ async function createPowHeader(account, signal, targetPath = COMPLETION_PATH) {
     });
     const chalText = await cr.text();
     if (!cr.ok) {
-        markAccountFailure(account, cr.status, 'pow challenge', cr.headers.get('retry-after'));
+        markAccountFailure(account, cr.status, 'PoW 挑战', cr.headers.get('retry-after'));
         const error = createUpstreamHttpError(cr.status, chalText, cr.headers.get('retry-after'));
-        error.message = `DeepSeek auth/network error while creating PoW challenge: HTTP ${cr.status}. Run npm run doctor. If auth expired, run npm run auth or npm run auth:import.`;
+        error.message = `创建 PoW 挑战时出现 DeepSeek 认证/网络错误：HTTP ${cr.status}。请运行 npm run doctor。如果认证已过期，请运行 npm run auth 或 npm run auth:import。`;
         throw error;
     }
     let chalJson;
     try { chalJson = JSON.parse(chalText); }
-    catch (e) { throw new Error(`DeepSeek returned non-JSON PoW response. Run npm run doctor. First chars: ${chalText.substring(0, 120)}`); }
+    catch (e) { throw new Error(`DeepSeek 返回了非 JSON 的 PoW 响应。请运行 npm run doctor。开头字符： ${chalText.substring(0, 120)}`); }
     const challenge = chalJson?.data?.biz_data?.challenge;
     if (!challenge) {
-        throw new Error('DeepSeek PoW response has no data.biz_data.challenge. Auth may be expired, captcha may be required, or DeepSeek changed Web API. Run npm run doctor, then npm run auth.');
+        throw new Error('DeepSeek PoW 响应中没有 data.biz_data.challenge。认证可能已过期、可能需要验证码，或 DeepSeek 已更改 Web API。请运行 npm run doctor，然后运行 npm run auth。');
     }
     const answer = await solvePOW(challenge, account.config.wasmUrl);
     return Buffer.from(JSON.stringify({
@@ -711,14 +711,14 @@ async function createPowHeader(account, signal, targetPath = COMPLETION_PATH) {
 
 function sleepWithSignal(ms, signal) {
     return new Promise((resolve, reject) => {
-        const onAbort = () => { clearTimeout(timer); reject(signal.reason || new Error('request aborted')); };
+        const onAbort = () => { clearTimeout(timer); reject(signal.reason || new Error('请求已中止')); };
         const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
         signal?.addEventListener('abort', onAbort, { once: true });
     });
 }
 
-// Uploaded file ids per `account:imageHash`, shared across requests: a turn
-// that starts a new chat must not upload the same images again.
+// 按 `account:imageHash` 保存已上传的文件 id，并在请求间共享：开启
+// 新对话的回合不得重复上传相同的图像。
 const UPLOADED_FILE_TTL_MS = 30 * 60 * 1000;
 const UPLOADED_FILE_CACHE_MAX = 256;
 const uploadedFileCache = new Map();
@@ -734,8 +734,8 @@ function setCachedUpload(key, id) {
     while (uploadedFileCache.size > UPLOADED_FILE_CACHE_MAX) uploadedFileCache.delete(uploadedFileCache.keys().next().value);
 }
 
-// Status of one uploaded file in a fetch_files response. Read defensively:
-// the Web API has returned both lists and id-keyed maps.
+// fetch_files 响应中某个已上传文件的状态。防御式读取：
+// Web API 曾返回列表，也曾返回以 id 为键的映射。
 function extractUploadedFileStatus(json, fileId) {
     const biz = json?.data?.biz_data;
     const list = Array.isArray(biz?.files) ? biz.files
@@ -746,9 +746,9 @@ function extractUploadedFileStatus(json, fileId) {
     return { status: String(entry?.status || '').toUpperCase(), error: entry?.error_msg || entry?.error || null };
 }
 
-// DeepSeek can report throttling inside an HTTP 200 business-error envelope.
-// Read a message only when the numeric biz_code says the envelope is an error;
-// normal successful response content is never inspected for rate-limit text.
+// DeepSeek 可能在 HTTP 200 的业务错误信封中报告限流。
+// 仅当数字 biz_code 表明信封为错误时才读取消息；
+// 绝不检查正常成功响应内容中是否有表示限流的文本。
 function throwIfImageBusinessRateLimited(account, resp, json) {
     const bizCode = json?.data?.biz_code;
     if (!Number.isSafeInteger(bizCode) || bizCode === 0) return;
@@ -758,23 +758,23 @@ function throwIfImageBusinessRateLimited(account, resp, json) {
         bizData?.biz_msg, bizData?.biz_message, bizData?.message, bizData?.msg, bizData?.error_msg,
     ].find(value => typeof value === 'string' && value.length <= 2048);
     if (!message || !isRateLimitError(message)) return;
-    // Do not expose upstream envelope text in a proxy error or log.
-    throwIfRateLimited(account, resp.status, `Too many messages (DeepSeek business code ${bizCode})`, resp.headers.get('retry-after'));
+    // 不要在代理错误或日志中暴露上游信封文本。
+    throwIfRateLimited(account, resp.status, `Too many messages（DeepSeek 业务代码 ${bizCode}）`, resp.headers.get('retry-after'));
 }
 
 const FILE_READY_STATUS = /^(?:SUCCESS|PARSED|DONE|COMPLETED?|FINISHED|READY)$/;
 const FILE_FAILED_STATUS = /FAIL|ERROR|REJECT|UNSUPPORT|INVALID|EMPTY/;
 
-// Uploads one image with the account that owns the chat, then waits until
-// DeepSeek has processed it. Returns the file id for ref_file_ids.
+// 使用拥有该对话的账号上传一张图像，然后等待
+// DeepSeek 处理完成。返回供 ref_file_ids 使用的文件 id。
 async function uploadImageToDeepSeek(account, image, signal, deadlineAt = Infinity) {
     const powB64 = await createPowHeader(account, signal, FILE_UPLOAD_PATH);
     const form = new FormData();
     form.append('file', new Blob([image.data], { type: image.mime }), image.filename);
     const headers = { ...account.headers, 'X-DS-PoW-Response': powB64, 'x-file-size': String(image.data.length) };
-    delete headers['Content-Type'];  // fetch sets the multipart boundary
+    delete headers['Content-Type'];  // fetch 会设置 multipart 边界
     const resp = await dsFetch(dsUrl(FILE_UPLOAD_PATH), { method: 'POST', headers, body: form, signal }, DS_FILE_TIMEOUT_MS);
-    const { json, text } = await readDeepSeekJsonResponse(resp, 'file upload', account);
+    const { json, text } = await readDeepSeekJsonResponse(resp, '文件上传', account);
     if (!resp.ok) {
         throwIfRateLimited(account, resp.status, text, resp.headers.get('retry-after'));
         throw createUpstreamHttpError(resp.status, text, resp.headers.get('retry-after'));
@@ -782,18 +782,18 @@ async function uploadImageToDeepSeek(account, image, signal, deadlineAt = Infini
     throwIfImageBusinessRateLimited(account, resp, json);
     const biz = json?.data?.biz_data;
     const fileId = biz?.id || biz?.file_id || biz?.file?.id;
-    if (!fileId) throw new Error(`DeepSeek file upload returned no file id. First chars: ${String(text || '').substring(0, 160)}`);
+    if (!fileId) throw new Error(`DeepSeek 文件上传未返回文件 id。开头字符： ${String(text || '').substring(0, 160)}`);
 
     let { status } = { status: String(biz?.status || '').toUpperCase() };
     const deadline = Math.min(Date.now() + DS_FILE_TIMEOUT_MS, deadlineAt);
     const statusHeaders = { ...account.headers };
     delete statusHeaders['Content-Type'];
     while (!FILE_READY_STATUS.test(status)) {
-        if (FILE_FAILED_STATUS.test(status)) throw new Error(`DeepSeek could not process the image (status ${status})`);
-        if (Date.now() > deadline) throw timeoutError('DeepSeek did not finish processing the image in time');
+        if (FILE_FAILED_STATUS.test(status)) throw new Error(`DeepSeek 无法处理该图像（状态 ${status}）`);
+        if (Date.now() > deadline) throw timeoutError('DeepSeek 未能及时完成图像处理');
         await sleepWithSignal(DS_FILE_POLL_MS, signal);
         const pr = await dsFetch(dsUrl(`/api/v0/file/fetch_files?file_ids=${encodeURIComponent(fileId)}`), { method: 'GET', headers: statusHeaders, signal });
-        const polled = await readDeepSeekJsonResponse(pr, 'file status', account);
+        const polled = await readDeepSeekJsonResponse(pr, '文件状态', account);
         if (!pr.ok) {
             throwIfRateLimited(account, pr.status, polled.text, pr.headers.get('retry-after'));
             throw createUpstreamHttpError(pr.status, polled.text, pr.headers.get('retry-after'));
@@ -801,13 +801,13 @@ async function uploadImageToDeepSeek(account, image, signal, deadlineAt = Infini
         throwIfImageBusinessRateLimited(account, pr, polled.json);
         const state = extractUploadedFileStatus(polled.json, fileId);
         status = state.status;
-        if (state.error && FILE_FAILED_STATUS.test(status)) throw new Error(`DeepSeek could not process the image: ${state.error}`);
+        if (state.error && FILE_FAILED_STATUS.test(status)) throw new Error(`DeepSeek 无法处理该图像：${state.error}`);
     }
     return fileId;
 }
 
-// Uploads the images of a request once per account (files belong to the
-// account that uploaded them).
+// 每个账号只上传一次请求中的图像（文件属于
+// 上传它们的账号）。
 async function uploadImagesForAccount(account, images, signal, agentTag, deadlineAt = Infinity) {
     if (!images || images.length === 0) return [];
     const ids = [];
@@ -817,8 +817,8 @@ async function uploadImagesForAccount(account, images, signal, agentTag, deadlin
             const key = `${account.id}:${image.hash}`;
             let id = getCachedUpload(key);
             if (!id) {
-                // Uploads count against the request's overall deadline.
-                if (Date.now() > deadlineAt) throw timeoutError('Request deadline reached while uploading images');
+                // 上传计入请求的总体截止时间。
+                if (Date.now() > deadlineAt) throw timeoutError('上传图像时已达到请求截止时间');
                 id = await uploadImageToDeepSeek(account, image, signal, deadlineAt);
                 setCachedUpload(key, id);
                 uploaded++;
@@ -827,16 +827,16 @@ async function uploadImagesForAccount(account, images, signal, agentTag, deadlin
         }
     } catch (error) {
         if (signal?.aborted || isAccountLevelError(error) || isTimeoutError(error)) throw error;
-        const failure = new Error(`DeepSeek image upload failed: ${error.message}`);
+        const failure = new Error(`DeepSeek 图像上传失败：${error.message}`);
         failure.status = 502;
         failure.type = 'image_upload_failed';
         throw failure;
     }
-    if (uploaded) console.log(`${agentTag} Uploaded ${uploaded} image(s) to DeepSeek`);
+    if (uploaded) console.log(`${agentTag} 已向 DeepSeek 上传 ${uploaded} 张图像`);
     return ids;
 }
 
-async function createRemoteChat(session, account, agentTag, label = 'session create', signal) {
+async function createRemoteChat(session, account, agentTag, label = '会话创建', signal) {
     const sr = await dsFetch(dsUrl('/api/v0/chat_session/create'), {
         method: 'POST', headers: account.headers, body: '{}', signal,
     });
@@ -844,7 +844,7 @@ async function createRemoteChat(session, account, agentTag, label = 'session cre
     const createdSessionId = sessionData?.data?.biz_data?.chat_session?.id || sessionData?.data?.biz_data?.id;
     if (!sr.ok || !createdSessionId) {
         const error = sr.ok ? new Error('') : createUpstreamHttpError(sr.status, sessionText, sr.headers.get('retry-after'));
-        error.message = `Could not create DeepSeek chat session (HTTP ${sr.status}). Auth may be expired/captcha-blocked. Run npm run doctor, then npm run auth. First chars: ${String(sessionText || '').substring(0, 120)}`;
+        error.message = `无法创建 DeepSeek 对话会话（HTTP ${sr.status}）。认证可能已过期或被验证码拦截。请运行 npm run doctor，然后运行 npm run auth。开头字符： ${String(sessionText || '').substring(0, 120)}`;
         throw error;
     }
     session.id = createdSessionId;
@@ -855,7 +855,7 @@ async function createRemoteChat(session, account, agentTag, label = 'session cre
     session.sentMessageKeys = [];
     session.contextKey = null;
     session.remoteChars = 0;
-    console.log(`${agentTag} Created new session: ${session.id}`);
+    console.log(`${agentTag} 已创建新会话：${session.id}`);
 }
 
 async function postCompletion(session, account, modelCfg, promptText, signal, refFileIds = []) {
@@ -877,17 +877,17 @@ async function postCompletion(session, account, modelCfg, promptText, signal, re
     });
 }
 
-// DeepSeek answers "too many messages" with HTTP 400 (not 429). Recreating the
-// chat would only burn another request: cool this account down briefly so the
-// caller can fail over or return 429. Auth failures keep their own handling.
+// DeepSeek 以 HTTP 400（而非 429）回应 "too many messages"。重建
+// 对话只会再浪费一个请求：让该账号短暂冷却，以便
+// 调用方可以故障转移或返回 429。认证失败仍按其自身方式处理。
 function throwIfRateLimited(account, status, errText, retryAfter) {
     if ([401, 403, 429].includes(Number(status)) || !isRateLimitError(errText)) return;
-    markAccountFailure(account, 429, 'rate limited', retryAfter, RATE_LIMIT_COOLDOWN_MS);
+    markAccountFailure(account, 429, '已限流', retryAfter, RATE_LIMIT_COOLDOWN_MS);
     throw createUpstreamHttpError(429, errText, retryAfter || String(Math.ceil(RATE_LIMIT_COOLDOWN_MS / 1000)));
 }
 
-// attachments: { delta, full, deadlineAt } — images to reference in a reused
-// chat (delta) or a new chat (full), and when uploading must give up.
+// attachments：{ delta, full, deadlineAt } — 在复用对话中引用的图像
+// （delta）或在新对话中引用的图像（full），以及上传必须放弃的时间。
 async function askDeepSeekStream(prompt, agentId, model = 'deepseek-default', freshSessionPrompt = prompt, session = getOrCreateAgentSession(agentId), signal = null, attachments = null) {
     const modelCfg = resolveModelConfig(model);
     const hadRemoteSession = Boolean(session.id);
@@ -895,48 +895,48 @@ async function askDeepSeekStream(prompt, agentId, model = 'deepseek-default', fr
     account.lastUsedAt = Date.now();
     const agentTag = `[${agentId}/acct:${account.id}]`;
 
-    // Normally this rollover is performed before the prompt is built, so local
-    // recovery history can be injected. Keep this guard for direct callers and
-    // concurrent requests that may have advanced the same session meanwhile.
+    // 通常此轮换在构建提示词之前执行，以便注入本地
+    // 恢复历史。保留此防护，以应对直接调用方以及
+    // 在此期间可能已推进同一会话的并发请求。
     const rollover = prepareSessionForPrompt(session);
     const accountRotationReset = hadRemoteSession && !session.id && !rollover;
-    // A brand-new remote chat has no memory of earlier turns, so it always
-    // receives the self-contained prompt.
+    // 全新的远程对话没有对先前回合的记忆，因此它始终
+    // 接收自包含的提示词。
     const startsFreshChat = !session.id;
     let effectivePrompt = startsFreshChat ? freshSessionPrompt : prompt;
     if (accountRotationReset) {
-        console.log(`${agentTag} Account rotation reset the previous remote session; using recovery prompt.`);
+        console.log(`${agentTag} 账号轮换已重置先前的远程会话；正在使用恢复提示词。`);
     }
     if (rollover) {
-        console.log(`${agentTag} Session ${rollover.failedSessionId} reset before upstream call (${rollover.reason}).`);
+        console.log(`${agentTag} 会话 ${rollover.failedSessionId} 已在上游调用前重置（${rollover.reason}）。`);
     }
 
-    // Upload images first: a failed upload must not leave an empty chat.
+    // 先上传图像：上传失败不得留下一个空对话。
     const images = attachments ? (startsFreshChat ? attachments.full : attachments.delta) : [];
     const refFileIds = await uploadImagesForAccount(account, images, signal, agentTag, attachments?.deadlineAt);
 
     if (!session.id) {
-        await createRemoteChat(session, account, agentTag, 'session create', signal);
+        await createRemoteChat(session, account, agentTag, '会话创建', signal);
     } else {
-        console.log(`${agentTag} Reusing session: ${session.id} (parent: ${session.parentMessageId}, msg#${session.messageCount})`);
+        console.log(`${agentTag} 复用会话：${session.id}（父消息：${session.parentMessageId}，消息数 #${session.messageCount}）`);
     }
 
     const resp = await postCompletion(session, account, modelCfg, effectivePrompt, signal, refFileIds);
 
     if (resp.status !== 200) {
-        // Pass Retry-After so a 429 honors the server-requested cooldown (#16).
+        // 传递 Retry-After，使 429 遵循服务器要求的冷却（#16）。
         const retryAfter = resp.headers.get('retry-after');
-        markAccountFailure(account, resp.status, 'completion', retryAfter);
+        markAccountFailure(account, resp.status, '补全', retryAfter);
         const errText = await readUpstreamText(resp);
         throwIfAborted(signal);
-        console.log(`${agentTag} Session error (${resp.status}): ${errText.substring(0, 100)}`);
+        console.log(`${agentTag} 会话错误（${resp.status}）： ${errText.substring(0, 100)}`);
         throwIfRateLimited(account, resp.status, errText, retryAfter);
-        // The remote chat may have expired or overflowed: start a new one with
-        // the full prompt once. Auth and rate-limit statuses are surfaced as is.
+        // 远程对话可能已过期或溢出：使用完整提示词
+        // 新建一个对话一次。认证和限流状态则原样上报。
         if (resp.status === 400 || resp.status === 404 || resp.status === 500) {
-            console.log(`${agentTag} Session ${session.id} expired. Creating new session...`);
+            console.log(`${agentTag} 会话 ${session.id} 已过期。正在创建新会话……`);
             resetRemoteSession(session);
-            await createRemoteChat(session, account, agentTag, 'session recreate', signal);
+            await createRemoteChat(session, account, agentTag, '会话重建', signal);
             effectivePrompt = freshSessionPrompt;
             const fullRefFileIds = attachments
                 ? await uploadImagesForAccount(account, attachments.full, signal, agentTag, attachments.deadlineAt)
@@ -944,7 +944,7 @@ async function askDeepSeekStream(prompt, agentId, model = 'deepseek-default', fr
             const resp2 = await postCompletion(session, account, modelCfg, effectivePrompt, signal, fullRefFileIds);
             if (!resp2.ok) {
                 const retryAfter2 = resp2.headers.get('retry-after');
-                markAccountFailure(account, resp2.status, 'completion after session recreate', retryAfter2);
+                markAccountFailure(account, resp2.status, '会话重建后的补全', retryAfter2);
                 const errText2 = await readUpstreamText(resp2);
                 resetRemoteSession(session);
                 throwIfAborted(signal);
@@ -954,9 +954,9 @@ async function askDeepSeekStream(prompt, agentId, model = 'deepseek-default', fr
             session.remoteChars += effectivePrompt.length;
             return { resp: resp2, agentId, account, promptUsed: effectivePrompt, freshSessionReset: true };
         }
-        // The body was consumed for diagnostics, so returning this Response
-        // would hand a locked stream to readDeepSeekResponse. Surface a typed
-        // error instead and retain the real upstream status/Retry-After.
+        // 响应体已被消费用于诊断，因此返回此 Response
+        // 会把已锁定的流交给 readDeepSeekResponse。应改为上报带类型的
+        // 错误，并保留真实的上游状态/Retry-After。
         throw createUpstreamHttpError(resp.status, errText, retryAfter);
     }
 
@@ -964,7 +964,7 @@ async function askDeepSeekStream(prompt, agentId, model = 'deepseek-default', fr
     return { resp, agentId, account, promptUsed: effectivePrompt, freshSessionReset: startsFreshChat };
 }
 
-// === Tool Calling Support ===
+// === 工具调用支持 ===
 
 const TOOL_SCHEMA_ANNOTATION_KEYS = new Set(['description', 'examples', '$comment', 'title']);
 const TOOL_SCHEMA_MAP_KEYS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']);
@@ -979,11 +979,11 @@ function compactToolSchema(value) {
     if (!value || typeof value !== 'object') return value;
     const compact = {};
     for (const [key, child] of Object.entries(value)) {
-        // Descriptions/examples dominate large agent tool payloads but do not
-        // affect argument validation. Traverse only keywords whose values are
-        // themselves schemas. Literal instance values under const/enum/default
-        // must remain byte-for-byte equivalent, even when they contain fields
-        // named "description" or "title".
+        // 描述/示例在大型智能体工具负载中占主导，但不影响
+        // 参数校验。只遍历其值本身为 schema 的关键字。
+        // const/enum/default 下的字面实例值
+        // 必须保持逐字节等价，即使它们包含名为
+        // "description" 或 "title" 的字段。
         if (TOOL_SCHEMA_ANNOTATION_KEYS.has(key)) continue;
         if (TOOL_SCHEMA_MAP_KEYS.has(key) && child && typeof child === 'object' && !Array.isArray(child)) {
             compact[key] = Object.fromEntries(Object.entries(child).map(([name, schema]) => [name, compactToolSchema(schema)]));
@@ -1042,9 +1042,9 @@ function formatToolDefinitions(tools) {
     return text;
 }
 
-// Appended to follow-up turns of a long-lived remote chat. The full tool
-// manual sits at the start of that chat; without a short refresher DeepSeek
-// gradually drifts off the protocol and answers with code blocks (#30).
+// 附加到长寿命远程对话的后续回合。完整的工具
+// 手册位于该对话的开头；若没有简短的提醒，DeepSeek
+// 会逐渐偏离协议并以代码块作答（#30）。
 function formatToolReminder(tools) {
     const names = (tools || [])
         .filter(tool => tool?.type === 'function' && tool.function?.name)
@@ -1083,9 +1083,9 @@ function extractBalancedJsonAt(text, startIndex) {
     return null;
 }
 
-// Top-level balanced objects in one linear pass. `accept` filters which
-// objects count towards maxObjects, so a long answer full of code braces
-// cannot exhaust the budget before the real candidate.
+// 一次线性扫描得到顶层平衡对象。`accept` 过滤哪些
+// 对象计入 maxObjects，以免满是代码花括号的长回答
+// 在真正的候选对象出现前耗尽预算。
 function extractBalancedJsonObjects(text, maxObjects = MAX_TOOL_JSON_CANDIDATES, accept = null) {
     const objects = [];
     let start = -1;
@@ -1127,12 +1127,12 @@ const VALID_JSON_ESCAPE = /^(?:["\\/bfnrt]|u[0-9a-fA-F]{4})/;
 const TOOL_ENVELOPE_KEY_RE = /["'](?:tool_call|tool_calls|function_call)["']\s*:/;
 
 function repairJsonStringBody(body) {
-    // Raw text such as a Windows path: then single backslashes in this string
-    // are literal, so "C:\new\tmp" keeps them instead of becoming a newline +
-    // tab. The unambiguous escapes \\, \" and \uXXXX keep their JSON meaning.
-    // Signs of raw text: an invalid escape (\g, \d, \U ...), a \b or \f
-    // escape (backspace/form feed never appear in tool arguments), or a value
-    // that starts like a drive path (C:\...).
+    // 诸如 Windows 路径之类的原始文本：此时该字符串中的单个反斜杠
+    // 是字面字符，因此 "C:\new\tmp" 会保留它们，而不会变成换行加
+    // 制表符。无歧义的转义 \\, \" and \uXXXX 保留其 JSON 含义。
+    // 原始文本的迹象：无效转义（\g, \d, \U ...), a \b or \f
+    // 转义（退格/换页绝不会出现在工具参数中），或一个
+    // 以驱动器路径形式开头的值（C:\...).
     let rawBackslashes = /^[A-Za-z]:\\(?!\\)/.test(body);
     for (let k = 0; !rawBackslashes && k < body.length; k++) {
         if (body[k] !== '\\') continue;
@@ -1162,9 +1162,9 @@ function repairJsonStringBody(body) {
     return result;
 }
 
-// Repairs the two mistakes DeepSeek makes in otherwise well-formed tool JSON:
-// unescaped backslashes (Windows paths, #30) and raw newlines/tabs inside
-// string values (multi-line code). Structure outside strings is never changed.
+// 修复 DeepSeek 在其他方面格式良好的工具 JSON 中犯的两个错误：
+// 未转义的反斜杠（Windows 路径，#30），以及字符串值内的原始
+// 换行/制表符（多行代码）。绝不改变字符串之外的结构。
 function repairJsonText(raw) {
     const text = String(raw || '');
     let out = '';
@@ -1184,8 +1184,8 @@ function repairJsonText(raw) {
     return changed ? out : text;
 }
 
-// Even syntactically valid JSON is repaired when a string is clearly a raw
-// Windows path ("C:\files\bin" parses, but into a form feed and a backspace).
+// 即使 JSON 语法有效，只要字符串明显是原始
+// Windows 路径（"C:\files\bin" 可解析，但会变成换页符和退格符）。
 function parseJsonLenient(raw) {
     let parsed;
     let error = null;
@@ -1193,7 +1193,7 @@ function parseJsonLenient(raw) {
     const repaired = repairJsonText(raw);
     if (repaired !== raw) {
         try { return JSON.parse(repaired); }
-        catch (e) { /* fall back to the strict result or error */ }
+        catch (e) { /* 回退到严格解析的结果或错误 */ }
     }
     if (error) throw error;
     return parsed;
@@ -1244,14 +1244,14 @@ function parseJsonToolCandidate(raw, label = 'json', options = {}) {
         const parsed = parseJsonLenient(raw);
         const tc = coerceToolCallObject(parsed, options);
         if (tc) {
-            console.log(`[parseToolCall] SUCCESS ${label}: ${tc.name} (args=${tc.arguments.length} chars)`);
+            console.log(`[parseToolCall] 成功 ${label}: ${tc.name} (args=${tc.arguments.length} 字符)`);
             return tc;
         }
     } catch (e) {
-        // Answers with source code are full of braces. Only report candidates
-        // that were meant to be tool calls, not every C#/JS block (#30).
+        // 含源代码的回答里满是花括号。只报告本意是工具调用的候选,
+        // 而不是每个 C#/JS 代码块 (#30)。
         if (options.allowBare || TOOL_ENVELOPE_KEY_RE.test(raw)) {
-            console.log(`[parseToolCall] ${label} JSON.parse failed: ${e.message.substring(0, 100)}`);
+            console.log(`[parseToolCall] ${label} JSON.parse 失败: ${e.message.substring(0, 100)}`);
         }
     }
     return null;
@@ -1450,8 +1450,8 @@ function extractToolCallScope(normalized) {
         if (tags.some(tag => tag.name !== 'tool_calls' && (tag.start < opening.end || tag.start >= closing.start))) return null;
         return normalized.substring(opening.end, closing.start);
     }
-    // Narrow repair: tolerate a missing opening wrapper only when a closing
-    // wrapper exists. A bare invoke without this sentinel is never executable.
+    // 窄修复: 仅当闭合包装标签存在时, 才容忍开包装标签缺失。
+    // 没有这个哨兵的裸 invoke 绝不可执行。
     if (closings.length > 0) {
         const closing = closings[closings.length - 1];
         const invokeOpenings = tags.filter(tag => tag.name === 'invoke' && !tag.closing && tag.start < closing.start);
@@ -1481,7 +1481,7 @@ function parseDsmlToolCall(text) {
         if (tags.some(tag => (tag.name === 'tool_calls' || tag.name === 'direct'))) return null;
         const parsed = parseDsmlInvoke(getMarkupAttribute(first.attrs, 'name'), scope.substring(first.end, closing.start));
         if (parsed) {
-            console.log(`[parseToolCall] SUCCESS dsml: ${parsed.name} (args=${parsed.arguments.length} chars)`);
+            console.log(`[parseToolCall] 成功 dsml: ${parsed.name} (args=${parsed.arguments.length} 字符)`);
             return parsed;
         }
     }
@@ -1490,7 +1490,7 @@ function parseDsmlToolCall(text) {
         if (tags.some((tag, index) => index > 0 && (tag.name === 'direct' || tag.name === 'invoke' || tag.name === 'tool_calls'))) return null;
         const parsed = parseDsmlInvoke(getMarkupAttribute(first.attrs, 'name'), scope.substring(first.end));
         if (parsed) {
-            console.log(`[parseToolCall] SUCCESS dsml-direct: ${parsed.name} (args=${parsed.arguments.length} chars)`);
+            console.log(`[parseToolCall] 成功 dsml-direct: ${parsed.name} (args=${parsed.arguments.length} 字符)`);
             return parsed;
         }
     }
@@ -1498,13 +1498,13 @@ function parseDsmlToolCall(text) {
 }
 
 function looksLikeToolCallMarkup(rawText) {
-    // Examples inside foreign code fences are documentation, not broken calls.
+    // 外来代码围栏里的示例是文档, 不是损坏的调用。
     const text = stripForeignCodeFences(rawText);
     return /TOOL_CALL:\s*[\w-]+|<\s*tool_call\b|[|｜]+\s*DSML\s*[|｜]+|[<＜]\s*\/?\s*(?:DSML)?(?:[\w.-]+:)?(?:tool[\s_-]*calls|function[\s_-]*calls|invoke)\b|["'](?:tool_call|tool_calls|function_call)["']\s*:/i.test(String(text || ''));
 }
 
-// A fence closes with the same number of backticks it opened with, so a
-// ````markdown block can quote a ```json example without exposing it.
+// 围栏以与开围栏相同数量的反引号闭合, 因此
+// ````markdown 代码块可以引用 ```json 示例而不暴露它。
 const CODE_FENCE_RE = /(`{3,})([\w+.-]*)[^\S\r\n]*\r?\n?([\s\S]*?)\1(?!`)/;
 
 function isJsonFenceLanguage(language) {
@@ -1518,29 +1518,29 @@ function stripForeignCodeFences(text) {
 function parseToolCall(text) {
     if (!text || typeof text !== 'string') return null;
     if (text.length > MAX_TOOL_MARKUP_CHARS) {
-        console.log(`[parseToolCall] Refusing oversized tool markup candidate (${text.length} chars)`);
+        console.log(`[parseToolCall] 拒绝过大的工具标记候选 (${text.length} 字符)`);
         return null;
     }
 
-    // Code blocks in another language (```csharp, ```javascript, ```xml ...)
-    // are source code. Tool-call examples inside them must never execute, so
-    // all searches except the JSON-fence one run on the text without them.
+    // 其他语言的代码块 (```csharp, ```javascript, ```xml ...)
+    // 是源代码。其中的工具调用示例绝不能执行, 因此
+    // 除 JSON 围栏那次搜索外, 所有搜索都在去掉它们的文本上运行。
     const scanText = stripForeignCodeFences(text);
 
     if (/[|｜]+\s*DSML\s*[|｜]+|[<＜]\s*\/?\s*(?:DSML)?(?:[\w.-]+:)?(?:tool[\s_-]*calls|function[\s_-]*calls|invoke)\b/i.test(scanText)) {
         const dsml = parseDsmlToolCall(scanText);
         if (dsml) return dsml;
-        console.log('[parseToolCall] Tool markup found but wrapper/invoke was incomplete or malformed');
+        console.log('[parseToolCall] 找到工具标记, 但包装标签/invoke 不完整或格式错误');
         return null;
     }
 
-    // XML-ish wrappers used by some agent prompts.
+    // 某些智能体提示词使用的类 XML 包装标签。
     const xmlMatch = scanText.match(/<tool_call[^>]*>([\s\S]*?)<\/tool_call>/i);
     if (xmlMatch) {
         const inner = xmlMatch[1].trim();
         let tc = parseJsonToolCandidate(inner, 'xml', { allowBare: true });
         if (!tc) {
-            // Tolerate stray text around the JSON inside the wrapper.
+            // 容忍包装标签内 JSON 周围的杂散文本。
             const objectStart = inner.indexOf('{');
             const object = objectStart === -1 ? null : extractBalancedJsonAt(inner, objectStart);
             if (object && object !== inner) tc = parseJsonToolCandidate(object, 'xml-object', { allowBare: true });
@@ -1548,7 +1548,7 @@ function parseToolCall(text) {
         if (tc) return tc;
     }
 
-    // Fenced JSON blocks (untagged or tagged json).
+    // 带围栏的 JSON 代码块 (无标签或带 json 标签)。
     const fenceRe = new RegExp(CODE_FENCE_RE.source, 'g');
     let fence;
     while ((fence = fenceRe.exec(text)) !== null) {
@@ -1559,7 +1559,7 @@ function parseToolCall(text) {
         if (tc) return tc;
     }
 
-    // Legacy TOOL_CALL: name + first balanced JSON object after it.
+    // 旧版 TOOL_CALL: 名称 + 其后第一个平衡的 JSON 对象。
     const match = scanText.match(/TOOL_CALL:\s*([\w-]+)\s*/i);
     if (match) {
         const name = match[1];
@@ -1572,39 +1572,39 @@ function parseToolCall(text) {
                     const args = parseJsonLenient(rawJson);
                     const tc = buildToolCall(name, args);
                     if (tc) {
-                        console.log(`[parseToolCall] SUCCESS legacy: ${name} (args=${rawJson.length} chars)`);
+                        console.log(`[parseToolCall] 成功 旧版: ${name} (args=${rawJson.length} 字符)`);
                         return tc;
                     }
                 } catch (e) {
-                    console.log(`[parseToolCall] legacy JSON.parse failed: ${e.message.substring(0,100)}`);
+                    console.log(`[parseToolCall] 旧版 JSON.parse 失败: ${e.message.substring(0,100)}`);
                 }
             } else {
-                console.log(`[parseToolCall] TOOL_CALL:${name} found but JSON braces are unbalanced`);
+                console.log(`[parseToolCall] TOOL_CALL:${name} 已找到, 但 JSON 花括号不平衡`);
             }
         } else {
-            console.log(`[parseToolCall] TOOL_CALL:${name} found but no { after it`);
+            console.log(`[parseToolCall] TOOL_CALL:${name} 已找到, 但其后没有 {`);
         }
     }
 
-    // Scan each top-level balanced object once (linear time). Only explicit
-    // top-level tool-call envelopes are executable; bare {name, arguments}
-    // examples and envelopes nested inside other JSON are not.
+    // 每个顶层平衡对象只扫描一次 (线性时间)。只有显式的
+    // 顶层工具调用信封可执行; 裸 {name, arguments}
+    // 示例和嵌套在其他 JSON 内的信封不可执行。
     for (const rawJson of extractBalancedJsonObjects(scanText, MAX_TOOL_JSON_CANDIDATES, object => TOOL_ENVELOPE_KEY_RE.test(object))) {
         const tc = parseJsonToolCandidate(rawJson, 'inline');
         if (tc) return tc;
     }
 
-    console.log(`[parseToolCall] No tool call match in ${text.length} chars`);
+    console.log(`[parseToolCall] 未匹配到工具调用, 文本长度 ${text.length} 字符`);
     return null;
 }
 
 /**
- * Strip surrogate characters and other problematic Unicode from text
- * to prevent httpx/urlencode crashes when the gateway sends to Telegram.
+ * 从文本中剥离代理字符和其他有问题的 Unicode,
+ * 以免网关发送到 Telegram 时 httpx/urlencode 崩溃。
  */
 function sanitizeContent(text) {
-    // Only lone (unpaired) surrogates are invalid. Valid pairs are emoji and
-    // other astral characters and must survive.
+    // 只有孤立 (未配对) 代理字符无效。有效配对是表情符号和
+    // 其他星平面字符, 必须保留。
     return String(text || '').replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '');
 }
 
@@ -1638,8 +1638,8 @@ function buildToolCallResponse(toolCall, model = 'deepseek-default', prompt = ''
             function: { name: toolCall.name, arguments: toolCall.arguments }
         }]
     };
-    // Do not attach reasoning to tool-call turns. Some agent clients treat any
-    // reasoning/text payload as a final assistant answer and stop their tool loop.
+    // 不要把推理内容附加到工具调用轮次。某些智能体客户端把任何
+    // 推理/文本载荷都当作最终助手回答, 并停止其工具循环。
     return {
         id: 'ds-' + Date.now(),
         object: 'chat.completion',
@@ -1666,8 +1666,8 @@ function buildTextResponse(content, prompt, model = 'deepseek-default', reasonin
         choices: [{
             index: 0,
             message,
-            // Surface truncation: a 'length' finish lets length-aware clients re-request
-            // instead of silently treating a cut-off answer as a clean stop.
+            // 暴露截断情况: 'length' 结束原因让感知长度的客户端重新请求,
+            // 而不是把被截断的回答悄悄当作正常结束。
             finish_reason: finishReason === 'length' ? 'length' : 'stop'
         }],
         usage: buildUsage(prompt, content, reasoningContent),
@@ -1675,9 +1675,9 @@ function buildTextResponse(content, prompt, model = 'deepseek-default', reasonin
     };
 }
 
-// Images and files are not uploaded to DeepSeek. Keep a short marker so the
-// model knows something was attached, but never inline base64 payloads: one
-// screenshot would otherwise blow the prompt budget.
+// 图片和文件不会上传到 DeepSeek。保留一个简短标记, 让
+// 模型知道有附件, 但绝不内联 base64 载荷: 一张
+// 截图否则就会撑爆提示词预算。
 function describeAttachment(kind, reference) {
     const value = typeof reference === 'string' ? reference.trim() : '';
     if (!value || value.startsWith('data:') || value.length > 512 || !/^(?:https?:\/\/|[\w.-]+$)/i.test(value)) {
@@ -1688,9 +1688,9 @@ function describeAttachment(kind, reference) {
 
 const decodedImageCache = new WeakMap();
 
-// Inline image of a content part (OpenAI image_url / Responses input_image
-// data URLs, Anthropic base64 sources) as { mime, data, hash, filename }, or
-// null for remote URLs and anything that is not a usable image.
+// 内容部件的内联图片 (OpenAI image_url / Responses input_image
+// 数据 URL, Anthropic base64 来源), 形式为 { mime, data, hash, filename }, 或
+// 对远程 URL 和任何不可用的图片为 null。
 function decodeImagePart(part) {
     if (!part || typeof part !== 'object') return null;
     if (decodedImageCache.has(part)) return decodedImageCache.get(part);
@@ -1708,8 +1708,8 @@ function decodeImagePart(part) {
         }
     }
     let image = null;
-    // Formats DeepSeek's image understanding accepts; anything else (SVG, ...)
-    // stays a text marker instead of failing the whole request.
+    // DeepSeek 图像理解接受的格式; 其他任何格式 (SVG, ...)
+    // 保留为文本标记, 而不是让整个请求失败。
     if (/^image\/(?:png|jpe?g|webp|gif)$/i.test(mime) && base64) {
         const data = Buffer.from(base64.replace(/\s+/g, ''), 'base64');
         if (data.length > 0 && data.length <= MAX_IMAGE_BYTES) {
@@ -1729,17 +1729,17 @@ function hasInlineImageData(part) {
 }
 
 function describeImagePart(part) {
-    // Without upload there is nothing to decode: inline data becomes a marker.
+    // 没有上传就没有可解码的内容: 内联数据变成标记。
     if (!IMAGE_UPLOAD_ENABLED && hasInlineImageData(part)) return '[Image attached; not visible through this proxy]';
     const image = decodeImagePart(part);
-    // The marker depends only on the image itself, so message fingerprints
-    // stay stable across turns.
+    // 标记只取决于图片本身, 因此消息指纹
+    // 在各轮之间保持稳定。
     if (image) return IMAGE_UPLOAD_ENABLED ? `[Image ${image.hash} attached]` : '[Image attached; not visible through this proxy]';
     return describeAttachment('Image', part.image_url?.url ?? part.image_url ?? part.url ?? part.source?.url ?? part.source?.data);
 }
 
-// Inline images of the given messages in order (including images inside
-// Anthropic tool results), de-duplicated, keeping the most recent `limit`.
+// 给定消息的内联图片, 按顺序排列 (包括 Anthropic 工具结果
+// 中的图片), 去重后保留最近的 `limit` 张。
 function collectImages(messages, limit = MAX_IMAGES_PER_REQUEST) {
     const images = [];
     const seen = new Set();
@@ -1750,7 +1750,7 @@ function collectImages(messages, limit = MAX_IMAGES_PER_REQUEST) {
             if (part.type === 'tool_result') { visit(part.content); continue; }
             const image = decodeImagePart(part);
             if (!image) continue;
-            // A repeated image counts at its newest position.
+            // 重复图片按其最新位置计数。
             if (seen.has(image.hash)) images.splice(images.findIndex(item => item.hash === image.hash), 1);
             seen.add(image.hash);
             images.push(image);
@@ -1771,8 +1771,8 @@ function normalizeMessageContent(content) {
             if (!part || typeof part !== 'object') return '';
             if (part.type === 'text' || part.type === 'input_text' || part.type === 'output_text') return part.text || '';
             if (part.type === 'tool_result') return `[Tool Result ${part.tool_use_id || ''}]\n${normalizeMessageContent(part.content)}`;
-            // Earlier reasoning blocks (Anthropic thinking, Responses reasoning)
-            // carry signatures/encrypted payloads, not conversation text.
+            // 较早的推理块 (Anthropic thinking, Responses reasoning)
+            // 携带签名/加密载荷, 而不是对话文本。
             if (part.type === 'thinking' || part.type === 'redacted_thinking' || part.type === 'reasoning') return '';
             if (part.type === 'image_url' || part.type === 'input_image' || part.type === 'image') {
                 return describeImagePart(part);
@@ -1815,14 +1815,14 @@ function normalizeResponsesInput(input) {
     const messages = [];
     for (const item of input) {
         if (!item || typeof item !== 'object') continue;
-        // Content parts stay raw (images included); formatting normalizes them.
+        // 内容部件保持原始形式 (包括图片); 格式化时再规范化。
         if (item.type === 'message') {
             messages.push({ role: item.role || 'user', content: item.content });
         } else if (item.role) {
             messages.push({ role: item.role, content: item.content });
         } else if (item.type === 'function_call') {
-            // The assistant's earlier tool request. Without it the following
-            // function_call_output has no visible cause in the prompt.
+            // 助手较早的工具请求。没有它, 后续的
+            // function_call_output 在提示词中就没有可见的起因。
             messages.push({ role: 'assistant', content: null, tool_calls: [{
                 id: item.call_id || item.id,
                 type: 'function',
@@ -1921,9 +1921,9 @@ function toAnthropicResponse(openaiResp) {
     return response;
 }
 
-// Splits text into stream deltas by code point. Cutting by UTF-16 units would
-// split an emoji into lone surrogates, which strict UTF-8 clients (Python
-// httpx, Telegram gateways) reject.
+// 按码点把文本拆成流式增量。按 UTF-16 单元切割会
+// 把表情符号拆成孤立代理字符, 而严格的 UTF-8 客户端 (Python
+// httpx, Telegram 网关) 会拒绝。
 function chunkText(text, size) {
     return String(text || '').match(new RegExp(`[\\s\\S]{1,${size}}`, 'gu')) || [];
 }
@@ -1995,17 +1995,17 @@ function anthropicErrorType(type, status) {
     return 'api_error';
 }
 
-// Writes one streamed completion in the client's protocol (OpenAI chat
-// chunks, Anthropic message events or Responses events).
+// 以客户端协议写出一次流式补全 (OpenAI 聊天
+// 分块, Anthropic 消息事件或 Responses 事件)。
 //
-// Live use: source('reasoning' | 'content') returns a function that takes the
-// cumulative text of one DeepSeek call and forwards only the new part, so
-// clients see the answer while DeepSeek is still writing it. finish() then
-// emits whatever was not streamed yet (or the whole answer when nothing was)
-// and closes the stream; fail() reports an error, as an HTTP status while no
-// byte was sent and as an in-stream error event afterwards. Headers are sent
-// lazily, on the first delta or keepAlive(), so fast failures keep their
-// real status codes.
+// 实时用法: source('reasoning' | 'content') 返回一个函数, 它接收一次
+// DeepSeek 调用的累积文本, 只转发新部分, 因此
+// 客户端能在 DeepSeek 还在写时就看到回答。finish() 随后
+// 发出尚未流式输出的内容 (或在什么都没输出时发出整个回答),
+// 并关闭流; fail() 报告错误, 在尚未发送任何
+// 字节时以 HTTP 状态报告, 之后以流内错误事件报告。响应头是
+// 惰性发送的, 在第一个增量或 keepAlive() 时发送, 因此快速失败能保留其
+// 真实状态码。
 function createStreamWriter(res, apiMode, { model = 'deepseek-chat', promptTokens = 0, id = 'ds-' + Date.now(), created = Math.floor(Date.now() / 1000) } = {}) {
     const state = { started: false, ended: false, lastWriteAt: 0, reasoning: '', content: '', section: null, reasoningSource: null, pendingWhitespace: '', sources: 0 };
     const itemIds = { response: id.replace(/^ds-/, 'resp_'), reasoning: `rs_${id}`, message: `msg_${id}` };
@@ -2030,7 +2030,7 @@ function createStreamWriter(res, apiMode, { model = 'deepseek-chat', promptToken
         }
     }
 
-    // The first OpenAI chunk announces the role, as OpenAI streams do.
+    // 第一个 OpenAI 分块宣告角色, 与 OpenAI 流的做法一致。
     function openaiRole(toolTurn) {
         if (roleSent) return;
         roleSent = true;
@@ -2096,8 +2096,8 @@ function createStreamWriter(res, apiMode, { model = 'deepseek-chat', promptToken
     }
 
     function pushReasoning(text, sourceId = null) {
-        // Reasoning belongs before the answer and comes from one DeepSeek
-        // call; reasoning of retries and continuations is not streamed.
+        // 推理内容应位于回答之前, 且来自一次 DeepSeek
+        // 调用; 重试和续写的推理内容不流式输出。
         if (state.ended || state.content || state.section === 'content') return;
         if (sourceId !== null) {
             if (state.reasoningSource !== null && state.reasoningSource !== sourceId) return;
@@ -2108,8 +2108,8 @@ function createStreamWriter(res, apiMode, { model = 'deepseek-chat', promptToken
 
     function pushContent(text) {
         if (state.ended) return;
-        // Do not open the answer on leading whitespace: an all-whitespace
-        // answer counts as empty and is retried.
+        // 不要以开头的空白开启回答: 全空白的
+        // 回答算作空回答, 会被重试。
         if (!state.content) {
             const combined = state.pendingWhitespace + text;
             if (!combined.trim()) { state.pendingWhitespace = combined; return; }
@@ -2125,8 +2125,8 @@ function createStreamWriter(res, apiMode, { model = 'deepseek-chat', promptToken
         get streamedContent() { return state.content; },
         source(kind) {
             const sourceId = ++state.sources;
-            // Whitespace held back from an earlier (empty, retried) call
-            // must not be prepended to this call's answer.
+            // 从较早的 (空的, 已重试的) 调用中扣留的空白,
+            // 不得加到本次调用回答的前面。
             if (kind === 'content' && !state.content) state.pendingWhitespace = '';
             let consumed = 0;
             let carry = '';
@@ -2136,7 +2136,7 @@ function createStreamWriter(res, apiMode, { model = 'deepseek-chat', promptToken
                 let piece = carry + raw.slice(consumed);
                 consumed = raw.length;
                 carry = '';
-                // Keep a trailing high surrogate until its pair arrives.
+                // 保留尾部的高代理字符, 直到其配对字符到达。
                 if (/[\ud800-\udbff]$/.test(piece)) { carry = piece.slice(-1); piece = piece.slice(0, -1); }
                 piece = sanitizeContent(piece);
                 if (kind === 'reasoning') pushReasoning(piece, sourceId);
@@ -2157,13 +2157,13 @@ function createStreamWriter(res, apiMode, { model = 'deepseek-chat', promptToken
             const usage = { input_tokens: openaiResp.usage?.prompt_tokens || 0, output_tokens: openaiResp.usage?.completion_tokens || 0 };
             start();
             if (toolCalls) {
-                // Agent clients expect a tool turn to contain only the tool
-                // call: no reasoning or text that could read as a final answer.
+                // 智能体客户端期望工具轮次只包含工具
+                // 调用: 没有可能被读作最终回答的推理或文本。
                 closeSection();
                 if (apiMode === 'openai') {
                     openaiRole(true);
-                    // Streaming tool-call deltas must carry their position:
-                    // SDKs accumulate arguments by `index`.
+                    // 流式工具调用增量必须携带其位置:
+                    // SDK 按 `index` 累积参数。
                     chunk({ tool_calls: toolCalls.map((tc, index) => ({ index, ...tc })) });
                     chunk({}, 'tool_calls');
                 } else if (apiMode === 'anthropic') {
@@ -2195,7 +2195,7 @@ function createStreamWriter(res, apiMode, { model = 'deepseek-chat', promptToken
                     } else {
                         let common = 0;
                         while (common < state.content.length && content[common] === state.content[common]) common++;
-                        console.log(`[stream] final answer diverged from the streamed text after ${common} chars`);
+                        console.log(`[stream] 最终回答与流式文本出现分歧, 分歧点在 ${common} 字符处`);
                         rest = content.slice(common);
                     }
                 }
@@ -2212,7 +2212,7 @@ function createStreamWriter(res, apiMode, { model = 'deepseek-chat', promptToken
             if (apiMode === 'anthropic') {
                 sse('message_stop', { type: 'message_stop' });
             } else if (apiMode === 'responses') {
-                // Describe exactly the items that were streamed.
+                // 精确描述已流式输出的条目。
                 const streamed = toolCalls ? openaiResp : {
                     ...openaiResp,
                     choices: [{ ...choice, message: { ...msg, reasoning_content: state.reasoning || undefined, content: state.content } }],
@@ -2234,7 +2234,7 @@ function createStreamWriter(res, apiMode, { model = 'deepseek-chat', promptToken
                 res.end(JSON.stringify({ error }));
                 return;
             }
-            const message = error?.message || 'DeepSeek request failed';
+            const message = error?.message || 'DeepSeek 请求失败';
             if (apiMode === 'anthropic') {
                 writeSse(res, 'error', { type: 'error', error: { type: anthropicErrorType(error?.type, status), message } });
             } else if (apiMode === 'responses') {
@@ -2260,10 +2260,10 @@ function storeHistory(session, prompt, content, toolCall) {
     const assistantResponse = toolCall
         ? toolCallAsPromptText({ function: toolCall })
         : content;
-    // Save last 500 chars of the prompt for history context
+    // 保存提示词最后 500 个字符用作历史上下文
     const shortPrompt = prompt.length > 500 ? '...' + prompt.substring(prompt.length - 500) : prompt;
-    // One huge answer must not crowd every earlier turn out of the bounded
-    // recovery history (or get the whole history dropped as too long).
+    // 一个巨大的回答不得把每个较早轮次都挤出有界的
+    // 恢复历史 (或导致整个历史因过长被丢弃)。
     const shortAnswer = truncatePromptMiddle(assistantResponse, MAX_HISTORY_ENTRY_CHARS, 0.6);
     session.history.push({ user: shortPrompt, assistant: shortAnswer });
     while (session.history.length > MAX_HISTORY_LENGTH) session.history.shift();
@@ -2274,11 +2274,11 @@ function storeHistory(session, prompt, content, toolCall) {
     }
 }
 
-// Extract MEDIA: paths for screenshots produced during the current turn, so a
-// Hermes/Telegram gateway delivers the file. Only messages since the latest
-// user message are scanned; older screenshots were delivered with earlier
-// answers. Paths are attached only if the file actually exists (DeepSeek
-// hallucinates paths).
+// 提取本轮产生的截图的 MEDIA: 路径, 以便
+// Hermes/Telegram 网关投递该文件。只扫描最新
+// 用户消息以来的消息; 较早的截图已随较早的
+// 回答投递。只有文件确实存在时才附加路径 (DeepSeek
+// 会幻觉出路径)。
 function extractScreenshotPaths(messages) {
     const paths = [];
     const list = Array.isArray(messages) ? messages : [];
@@ -2291,14 +2291,14 @@ function extractScreenshotPaths(messages) {
         if (paths.includes(tag)) return;
         try {
             if (fs.statSync(filePath).isFile()) paths.push(tag);
-        } catch (e) { /* missing or unreadable: skip */ }
+        } catch (e) { /* 缺失或不可读: 跳过 */ }
     };
     for (const msg of list.slice(start)) {
         if (!msg) continue;
         const content = normalizeMessageContent(msg.content);
         if (!content) continue;
         if (msg.role === 'tool') {
-            // screenshot_path/path fields come directly from browser_vision.
+            // screenshot_path/path 字段直接来自 browser_vision。
             const pngMatch = content.match(/["'](screenshot_path|path)["']\s*:\s*["']([^"']+\.(?:png|jpg|jpeg|webp|gif))["']/i);
             if (pngMatch && pngMatch[2].startsWith('/')) addPath(pngMatch[2]);
             for (const tag of content.match(/MEDIA:(\S+)/g) || []) addPath(tag.replace(/^MEDIA:/, ''));
@@ -2325,9 +2325,9 @@ function truncatePromptMiddle(text, maxChars, headRatio = 0.35) {
     return value.substring(0, headChars) + PROMPT_COMPACTION_MARKER + value.substring(value.length - tailChars);
 }
 
-// A client sends its own history when it replays earlier assistant turns.
-// Requests with only new input (one user message, or just a tool result for
-// a previous answer) rely on the proxy's remote chat and local history.
+// 客户端在重放较早的助手轮次时发送自己的历史。
+// 只有新输入的请求 (一条用户消息, 或仅针对
+// 上一个回答的工具结果) 依赖代理的远程聊天和本地历史。
 function hasExplicitConversationHistory(messages) {
     return (messages || []).some(msg => msg && msg.role === 'assistant');
 }
@@ -2351,15 +2351,15 @@ function buildBoundedPrompt(systemPrompt, historyPrefix, conversationPrompt, max
         return { prompt: original, compacted: false, historyDropped: false, originalChars: original.length, promptChars: original.length };
     }
 
-    // Server-side history is only a recovery hint. Drop it before truncating
-    // client-provided messages, which may already contain the same turns.
+    // 服务端历史只是恢复提示。在截断
+    // 客户端提供的消息之前先丢弃它, 因为其中可能已包含相同轮次。
     const historyDropped = history.length > 0;
     const currentConversation = conversation;
     const separatorLength = system && currentConversation ? 2 : 0;
     let systemBudget = system ? Math.floor((safeMax - separatorLength) * 0.5) : 0;
     let conversationBudget = Math.max(0, safeMax - separatorLength - systemBudget);
 
-    // Give unused capacity from a short side to the other side.
+    // 把短的一侧未用完的容量给另一侧。
     if (system.length < systemBudget) {
         systemBudget = system.length;
         conversationBudget = Math.max(0, safeMax - separatorLength - systemBudget);
@@ -2368,8 +2368,8 @@ function buildBoundedPrompt(systemPrompt, historyPrefix, conversationPrompt, max
         systemBudget = Math.max(0, safeMax - separatorLength - conversationBudget);
     }
 
-    // Preserve the start of the task/system instructions and the most recent
-    // tool loop. The injected tool adapter lives at the end of systemPrompt.
+    // 保留任务/系统指令的开头和最近的
+    // 工具循环。注入的工具适配器位于 systemPrompt 的末尾。
     const boundedSystem = truncatePromptMiddle(system, systemBudget, 0.35);
     const boundedConversation = truncatePromptMiddle(currentConversation, conversationBudget, 0.25);
     let bounded = boundedSystem && boundedConversation
@@ -2448,17 +2448,17 @@ function isTimeoutError(error) {
 }
 
 function isSystemRole(role) {
-    // OpenAI's newer "developer" role carries system instructions.
+    // OpenAI 较新的 "developer" 角色承载系统指令。
     return role === 'system' || role === 'developer';
 }
 
-// Earlier tool requests are replayed in the same JSON envelope the model is
-// asked to produce, so the transcript never teaches it a second format.
+// 之前的工具请求会以要求模型产出的同一 JSON 信封格式重放，
+// 这样对话记录永远不会教它第二种格式。
 function toolCallAsPromptText(toolCall) {
     const name = toolCall?.function?.name || toolCall?.name || '';
     let args = toolCall?.function?.arguments ?? toolCall?.arguments ?? {};
     if (typeof args === 'string') {
-        try { args = JSON.parse(args || '{}'); } catch (e) { /* keep the raw string */ }
+        try { args = JSON.parse(args || '{}'); } catch (e) { /* 保留原始字符串 */ }
     }
     return JSON.stringify({ tool_call: { name, arguments: args } });
 }
@@ -2488,9 +2488,9 @@ function formatConversation(messages, toolNames = buildToolNameIndex(messages)) 
                 conversation += `Assistant: ${toolCallAsPromptText(tc)}\n\n`;
             }
         } else if (msg.role === 'tool' || msg.role === 'function') {
-            // Tool execution result. Do not impose a per-result limit: one
-            // large result may be the essential input. buildBoundedPrompt
-            // applies the single global cap while preserving the latest tail.
+            // 工具执行结果。不要对单个结果设限：一个
+            // 大结果可能正是关键输入。buildBoundedPrompt
+            // 会施加统一的全局上限，同时保留最新的尾部内容。
             const name = msg.name || toolNames.get(msg.tool_call_id) || '';
             conversation += `[Tool Result${name ? `: ${name}` : ''}]\n${normalizeMessageContent(msg.content)}\n\n`;
         }
@@ -2517,8 +2517,8 @@ function hashText(value) {
     return crypto.createHash('sha256').update(String(value)).digest('base64');
 }
 
-// Identity of one client message as it is replayed in later requests. The
-// assistant's reasoning is excluded: clients often drop it when echoing.
+// 一条客户端消息在后续请求中重放时的身份标识。
+// 不包含 assistant 的推理内容：客户端回显时经常将其丢弃。
 function conversationMessageKey(msg) {
     const toolCalls = Array.isArray(msg?.tool_calls)
         ? msg.tool_calls.map(tc => [tc?.function?.name || '', String(tc?.function?.arguments ?? ''), tc?.id || ''])
@@ -2531,40 +2531,40 @@ function conversationMessageKey(msg) {
     ]));
 }
 
-// Decides what a request must send to DeepSeek.
-//  - 'delta': the remote chat already holds the earlier turns of this
-//    conversation, so only the new messages go up (plus a tool reminder).
-//  - 'full':  a fresh remote chat receives the complete (bounded) prompt.
-// Re-sending the whole history into an existing chat made the remote context
-// grow quadratically until DeepSeek returned empty answers or "content too
-// long" and lost the tool protocol (#23, #30).
+// 决定一次请求必须向 DeepSeek 发送什么。
+//  - 'delta'：远程对话已包含本对话的先前轮次，
+//    因此只上传新消息（外加一条工具提醒）。
+//  - 'full'： 新的远程对话接收完整的（有界）提示词。
+// 把全部历史重新发送到已有对话中，会使远程上下文
+// 二次增长，直到 DeepSeek 返回空答案或 "content too
+// long"，并丢失工具协议（#23、#30）。
 function planSessionTurn(session, messages, contextKey) {
     const conversation = (messages || []).filter(msg => msg && !isSystemRole(msg.role));
     const keys = conversation.map(conversationMessageKey);
     if (!session?.id) return { mode: 'full', reason: null, keys };
-    // contextKey is recorded after the first successful turn. Without it the
-    // remote chat is empty (its first request failed), so it must receive the
-    // self-contained prompt, including local recovery history.
-    if (!session.contextKey) return { mode: 'full', reason: 'remote chat has no completed turn yet', keys };
+    // contextKey 在第一轮成功后记录。没有它，说明
+    // 远程对话为空（其第一个请求失败了），因此它必须接收
+    // 自包含的提示词，包括本地恢复历史。
+    if (!session.contextKey) return { mode: 'full', reason: '远程对话尚无已完成的轮次', keys };
     const sent = Array.isArray(session.sentMessageKeys) ? session.sentMessageKeys : [];
-    // Clients without explicit history send only their new input (a user
-    // message, or a tool result for the previous answer) and rely on the
-    // remote chat to remember earlier turns. A changed system prompt (e.g. a
-    // timestamp) is sent along instead of discarding that memory.
+    // 不带显式历史的客户端只发送其新输入（一条 user
+    // 消息，或上一条答案的工具结果），并依赖
+    // 远程对话记住先前轮次。系统提示词若有变化（例如
+    // 时间戳），会随之一起发送，而不是丢弃那份记忆。
     if (!conversation.some(msg => msg.role === 'assistant')) {
         return { mode: 'delta', messages: conversation, keys, includeSystem: session.contextKey !== contextKey };
     }
-    if (session.contextKey !== contextKey) return { mode: 'full', reason: 'system prompt or tools changed', keys };
+    if (session.contextKey !== contextKey) return { mode: 'full', reason: '系统提示词或工具已变化', keys };
     if (sent.length > 0 && sent.length < keys.length && sent.every((key, index) => keys[index] === key)) {
-        // The client echoes the assistant turn DeepSeek just produced; the
-        // remote chat already contains it.
+        // 客户端回显了 DeepSeek 刚产出的 assistant 轮次；
+        // 远程对话中已经包含它。
         let start = sent.length;
         while (start < conversation.length && conversation[start].role === 'assistant') start++;
         const delta = conversation.slice(start);
         if (delta.some(msg => msg.role !== 'assistant')) return { mode: 'delta', messages: delta, keys };
-        return { mode: 'full', reason: 'no new input after the last answer', keys };
+        return { mode: 'full', reason: '上一条答案之后没有新输入', keys };
     }
-    return { mode: 'full', reason: 'conversation history diverged', keys };
+    return { mode: 'full', reason: '对话历史已分叉', keys };
 }
 
 function buildDeltaPrompt(deltaMessages, allMessages, toolReminder, maxChars = MAX_UPSTREAM_PROMPT_CHARS, systemPrompt = '') {
@@ -2579,13 +2579,13 @@ function buildDeltaPrompt(deltaMessages, allMessages, toolReminder, maxChars = M
     return { prompt: bounded + suffix, compacted: bounded.length < body.length };
 }
 
-// === HTTP Server ===
+// === HTTP 服务器 ===
 const server = http.createServer(async (req, res) => {
     const requestOrigin = req.headers.origin;
     res.setHeader('Vary', 'Origin');
     if (!isBrowserOriginAllowed(requestOrigin)) {
         res.writeHead(403, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: { message: 'Browser origin is not allowed', type: 'cors_error' } }));
+        res.end(JSON.stringify({ error: { message: '不允许该浏览器来源', type: 'cors_error' } }));
         return;
     }
     if (requestOrigin) res.setHeader('Access-Control-Allow-Origin', normalizeOrigin(requestOrigin));
@@ -2599,11 +2599,11 @@ const server = http.createServer(async (req, res) => {
             'Content-Type': 'application/json',
             'WWW-Authenticate': 'Bearer',
         });
-        res.end(JSON.stringify({ error: { message: 'Invalid or missing proxy API key', type: 'authentication_error' } }));
+        res.end(JSON.stringify({ error: { message: '代理 API 密钥无效或缺失', type: 'authentication_error' } }));
         return;
     }
 
-    // Health check
+    // 健康检查
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
         const includePrivateStatus = !PROXY_API_KEY || isProxyAuthorized(req.headers.authorization, PROXY_API_KEY, req.headers['x-api-key']);
         const health = { status: 'ok', service: 'FreeDeepseekAPI', watermark: FORGETMEAI_WATERMARK };
@@ -2614,15 +2614,15 @@ const server = http.createServer(async (req, res) => {
             in_flight: inFlight,
             accounts: accounts.map(accountStatus),
             config_ready: hasAuthConfig(),
-            session_reuse: { strategy: 'sticky per x-agent-session/user', ttl_minutes: Math.round(SESSION_TTL_MS / 60000), max_messages: MAX_MESSAGE_DEPTH, reset_all: 'POST /reset-session?agent=all' },
+            session_reuse: { strategy: '按 x-agent-session/user 粘性复用', ttl_minutes: Math.round(SESSION_TTL_MS / 60000), max_messages: MAX_MESSAGE_DEPTH, reset_all: 'POST /reset-session?agent=all' },
         });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(health));
         return;
     }
 
-    // Readiness probe (distinct from the liveness check above): 503 unless at least
-    // one account can serve right now, so an aggregator/LB won't route to a cold pool.
+    // 就绪探针（不同于上面的存活检查）：除非至少有
+    // 一个账号现在能提供服务，否则返回 503，这样聚合器/负载均衡就不会把流量路由到冷池。
     if (req.method === 'GET' && url.pathname === '/readyz') {
         const now = Date.now();
         const ready = accounts.filter(a => a.config.token && a.config.cookie && a.cooldownUntil <= now).length;
@@ -2631,21 +2631,21 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    // Models: OpenAI-compatible list exposes only aliases verified to work through this proxy.
+    // 模型：OpenAI 兼容列表只暴露已验证可通过本代理工作的别名。
     if (req.method === 'GET' && url.pathname === '/v1/models') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ object: 'list', data: SUPPORTED_MODEL_IDS.map(id => ({ id, object: 'model', created: 1700000000, owned_by: 'deepseek-web', real_model: MODEL_CONFIGS[id].real_model, capabilities: MODEL_CONFIGS[id].capabilities })) }));
         return;
     }
 
-    // Full mapping, including Web models observed but not currently usable through the direct API.
+    // 完整映射，包括已观察到但目前无法通过直连 API 使用的 Web 模型。
     if (req.method === 'GET' && (url.pathname === '/v1/model-capabilities' || url.pathname === '/api/model-capabilities')) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ object: 'model_capabilities', watermark: FORGETMEAI_WATERMARK, data: ALL_MODEL_CAPABILITIES }));
         return;
     }
 
-    // Sessions status
+    // 会话状态
     if (req.method === 'GET' && url.pathname === '/v1/sessions') {
         const agentList = [];
         for (const [agentId, session] of sessions) {
@@ -2666,7 +2666,7 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    // Reset session for a specific agent (or all if no agent specified)
+    // 重置指定 agent 的会话（未指定 agent 时重置全部）
     if (req.method === 'POST' && url.pathname === '/reset-session') {
         const agentId = url.searchParams.get('agent') || 'default';
         if (agentId === 'all') {
@@ -2679,7 +2679,7 @@ const server = http.createServer(async (req, res) => {
         const session = sessions.get(agentId);
         if (!session) {
             res.writeHead(404, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: `No session for agent: ${agentId}` }));
+            res.end(JSON.stringify({ error: `该 agent 没有会话：${agentId}` }));
             return;
         }
         const historyCount = session.history.length;
@@ -2695,19 +2695,19 @@ const server = http.createServer(async (req, res) => {
         : (url.pathname === '/v1/responses' ? 'responses' : 'openai');
     const acceptedPostPaths = ['/v1/chat/completions', '/v1/messages', '/v1/responses'];
     if (req.method !== 'POST' || !acceptedPostPaths.includes(url.pathname)) {
-        res.writeHead(404); res.end('Not found'); return;
+        res.writeHead(404); res.end('未找到'); return;
     }
 
-    // Backpressure: reject rather than fan out unbounded concurrent upstream work.
+    // 背压：直接拒绝，而不是无限扇出并发的上游工作。
     if (inFlight >= MAX_CONCURRENT) {
         res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '2' });
-        res.end(JSON.stringify({ error: { message: `Server busy (${inFlight}/${MAX_CONCURRENT} requests in flight). Retry shortly.`, type: 'overloaded' } }));
+        res.end(JSON.stringify({ error: { message: `服务器繁忙（${inFlight}/${MAX_CONCURRENT} 个请求处理中）。请稍后重试。`, type: 'overloaded' } }));
         return;
     }
 
-    const MAX_BODY_BYTES = 10 * 1024 * 1024;  // chat payloads are small; cap memory before JSON.parse
-    // Collect raw bytes and decode once: decoding chunk by chunk corrupts any
-    // multi-byte character (Cyrillic, CJK, emoji) split across TCP chunks.
+    const MAX_BODY_BYTES = 10 * 1024 * 1024;  // 聊天载荷很小；在 JSON.parse 之前限制内存
+    // 收集原始字节后一次性解码：逐块解码会损坏任何
+    // 跨 TCP 分块拆开的多字节字符（西里尔字母、CJK、表情符号）。
     const bodyChunks = [];
     let bodyBytes = 0;
     let bodyTooLarge = false;
@@ -2717,7 +2717,7 @@ const server = http.createServer(async (req, res) => {
         if (bodyBytes > MAX_BODY_BYTES) {
             bodyTooLarge = true;
             bodyChunks.length = 0;
-            sendJsonError(res, 413, 'Request body too large', 'payload_too_large', {}, { 'Connection': 'close' });
+            sendJsonError(res, 413, '请求体过大', 'payload_too_large', {}, { 'Connection': 'close' });
             return;
         }
         bodyChunks.push(chunk);
@@ -2727,16 +2727,16 @@ const server = http.createServer(async (req, res) => {
         const body = Buffer.concat(bodyChunks).toString('utf8');
         inFlight++;
         let clientGone = false;
-        // Cancels every upstream call of this request (PoW, chat creation,
-        // the answer stream) once nobody is waiting for the result.
+        // 取消本次请求的每一个上游调用（PoW、创建对话、
+        // 答案流），一旦没人再等结果。
         const requestAbort = new AbortController();
-        // Every upstream call of this request listens to this signal; retries
-        // can exceed the default EventTarget listener warning threshold.
+        // 本次请求的每个上游调用都监听此信号；重试
+        // 可能超过 EventTarget 监听器的默认警告阈值。
         events.setMaxListeners(0, requestAbort.signal);
         res.on('close', () => {
             if (res.writableFinished) return;
             clientGone = true;
-            requestAbort.abort(new Error('client disconnected'));
+            requestAbort.abort(new Error('客户端已断开连接'));
         });
         const requestStartedAt = Date.now();
         const deadlineHit = () => Date.now() - requestStartedAt > REQUEST_DEADLINE_MS;
@@ -2745,26 +2745,26 @@ const server = http.createServer(async (req, res) => {
         let lockedSession = null;
         let live = null;
         let keepAliveTimer = null;
-        // Error response in the client's protocol: a JSON error while nothing
-        // was streamed, an in-stream error event once the stream has started.
+        // 以客户端协议返回错误响应：尚未流式发送时返回 JSON 错误，
+        // 流已开始后则返回流内错误事件。
         const respondError = (status, error, headers = {}) => {
             if (live) { live.fail(status, error, headers); return; }
             if (res.headersSent) { if (!res.writableEnded) res.end(); return; }
             res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
             res.end(JSON.stringify({ error }));
         };
-        // Set once DeepSeek accepted a completion in this request; only then
-        // can the remote chat contain turns the client does not know about.
+        // 一旦 DeepSeek 在本次请求中接受了一次补全就置位；只有那时
+        // 远程对话才可能包含客户端不知道的轮次。
         let remoteTouched = false;
         try {
             let rawParams;
             try { rawParams = JSON.parse(body || '{}'); }
             catch (e) {
-                sendJsonError(res, 400, `Request body is not valid JSON: ${e.message}`, 'invalid_request_error');
+                sendJsonError(res, 400, `请求体不是有效的 JSON：${e.message}`, 'invalid_request_error');
                 return;
             }
             if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) {
-                sendJsonError(res, 400, 'Request body must be a JSON object', 'invalid_request_error');
+                sendJsonError(res, 400, '请求体必须是 JSON 对象', 'invalid_request_error');
                 return;
             }
             const params = normalizeApiParams(rawParams, apiMode);
@@ -2772,7 +2772,7 @@ const server = http.createServer(async (req, res) => {
                 ? params.messages.filter(m => m && typeof m === 'object')
                 : [];
             if (messages.length === 0) {
-                sendJsonError(res, 400, 'messages must be a non-empty array', 'invalid_request_error');
+                sendJsonError(res, 400, 'messages 必须是非空数组', 'invalid_request_error');
                 return;
             }
             const tools = Array.isArray(params.tools) ? params.tools : [];
@@ -2780,16 +2780,16 @@ const server = http.createServer(async (req, res) => {
             const requestedModel = String(params.model || 'deepseek-chat').toLowerCase();
             if (!isKnownModel(requestedModel)) {
                 res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ error: { message: `Unknown model: ${requestedModel}`, type: 'invalid_model', supported_models: SUPPORTED_MODEL_IDS, model_capabilities_url: '/v1/model-capabilities' } }));
+                res.end(JSON.stringify({ error: { message: `未知模型：${requestedModel}`, type: 'invalid_model', supported_models: SUPPORTED_MODEL_IDS, model_capabilities_url: '/v1/model-capabilities' } }));
                 return;
             }
             if (!isSupportedModel(requestedModel)) {
                 const cfg = resolveModelConfig(requestedModel);
                 res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ error: { message: `${requestedModel} is not currently supported through this DeepSeek Web API path`, type: 'unsupported_model', model: requestedModel, real_model: cfg.real_model, reason: cfg.unavailable_reason, capabilities: cfg.capabilities, supported_models: SUPPORTED_MODEL_IDS } }));
+                res.end(JSON.stringify({ error: { message: `${requestedModel} 目前不支持通过此 DeepSeek Web API 路径使用`, type: 'unsupported_model', model: requestedModel, real_model: cfg.real_model, reason: cfg.unavailable_reason, capabilities: cfg.capabilities, supported_models: SUPPORTED_MODEL_IDS } }));
                 return;
             }
-            // Use remote IP for session isolation (local gets 'dev-agent', external per-IP)
+            // 使用远程 IP 做会话隔离（本地得到 'dev-agent'，外部按 IP 区分）
             const remoteAddr = req.socket.remoteAddress || 'unknown';
             const requestedSession = req.headers['x-agent-session'] || params.session || params.user;
             const agentId = requestedSession
@@ -2798,32 +2798,32 @@ const server = http.createServer(async (req, res) => {
             const agentTag = `[${agentId}]`;
             activeAgentId = agentId;
 
-            // "/new" command: if the latest user message is exactly "/new" (whitespace-insensitive),
-            // reset this agent's DeepSeek session/history instead of forwarding anything to DeepSeek.
+            // "/new" 命令：如果最新一条 user 消息恰好是 "/new"（忽略空白），
+            // 就重置该 agent 的 DeepSeek 会话/历史，而不是向 DeepSeek 转发任何内容。
             const lastUserMessage = [...messages].reverse().find(m => m.role === 'user');
             const lastUserText = lastUserMessage ? normalizeMessageContent(lastUserMessage.content).trim() : '';
             if (lastUserText === '/new') {
                 const existing = sessions.get(agentId);
                 const historyCount = existing ? existing.history.length : 0;
                 sessions.set(agentId, createSession());
-                console.log(`${agentTag} /new received — session reset (history cleared: ${historyCount})`);
-                const confirmation = buildTextResponse('Started a new chat. Session and history have been reset.', '/new', requestedModel);
+                console.log(`${agentTag} 已收到 /new — 会话已重置（已清除历史：${historyCount}）`);
+                const confirmation = buildTextResponse('已开始新对话。会话和历史已重置。', '/new', requestedModel);
                 sendCompletion(res, apiMode, stream, confirmation);
                 return;
             }
 
             const { prompt, systemPrompt, toolReminder } = formatMessages(messages, tools);
-            // For usage accounting, count the CLIENT's original input — not the
-            // proxy-expanded fullPrompt (system + injected tools + history) — so
-            // prompt_tokens reflects what the caller actually sent.
+            // 用量统计时，计算客户端的原始输入 — 而不是
+            // 代理展开后的 fullPrompt（system + 注入的工具 + 历史）— 这样
+            // prompt_tokens 反映调用方实际发送的内容。
             const clientPromptText = messages.map(m => normalizeMessageContent(m.content)).join('\n');
             const allowedToolNames = new Set(tools
                 .filter(tool => tool?.type === 'function' && tool.function?.name)
                 .map(tool => tool.function.name));
 
-            // stream=true: plain answers go to the client while DeepSeek is
-            // still writing them. With tools the answer may turn out to be a
-            // tool call, so it is buffered and only keep-alives are sent.
+            // stream=true：纯文本答案在 DeepSeek 还在
+            // 书写时就发给客户端。有工具时，答案可能最终是
+            // 工具调用，因此先缓冲，只发送保活信号。
             if (stream) {
                 live = createStreamWriter(res, apiMode, { model: requestedModel, promptTokens: estimateTokens(clientPromptText) });
                 keepAliveTimer = setInterval(() => {
@@ -2838,31 +2838,31 @@ const server = http.createServer(async (req, res) => {
                 return (content, reasoning) => { pushReasoning(reasoning); pushContent(content); };
             };
 
-            // One DeepSeek chat generates one answer at a time, and a second
-            // turn sent meanwhile would land on the wrong parent message. The
-            // first request owns the agent's chat; overlapping requests (e.g.
-            // Hermes background reviews from the same host) run in a private,
-            // throwaway chat instead of corrupting it (#23).
+            // 一个 DeepSeek 对话一次只生成一个答案，此时发送的第二轮
+            // 会落到错误的父消息上。
+            // 第一个请求独占该 agent 的对话；重叠的请求（例如
+            // 来自同一主机的 Hermes 后台审查）会在一个私有的、
+            // 一次性对话中运行，而不是破坏它（#23）。
             const agentSession = getOrCreateAgentSession(agentId);
             const ephemeral = agentSession.busy === true;
             const session = ephemeral ? createSession() : agentSession;
             if (ephemeral) {
-                console.log(`${agentTag} Agent session is busy; serving this concurrent request in a separate DeepSeek chat.`);
+                console.log(`${agentTag} agent 会话正忙；本次并发请求将在单独的 DeepSeek 对话中处理。`);
             } else {
                 agentSession.busy = true;
                 lockedSession = agentSession;
             }
             activeSession = session;
 
-            // Roll over TTL/depth/size-limited sessions before deciding what to
-            // send, so a replacement chat receives the complete prompt.
+            // 在决定发送什么之前，先轮换受 TTL/深度/大小限制的会话，
+            // 这样替代对话能接收完整的提示词。
             const promptRollover = prepareSessionForPrompt(session);
             if (promptRollover) {
-                console.log(`${agentTag} Session ${promptRollover.failedSessionId} reset before prompt build (${promptRollover.reason}); recovery history preserved.`);
+                console.log(`${agentTag} 会话 ${promptRollover.failedSessionId} 已在构建提示词前重置（${promptRollover.reason}）；恢复历史已保留。`);
             }
 
-            // Clients that send only their latest message rely on local
-            // recovery history whenever a new remote chat has to be started.
+            // 只发送最新消息的客户端，在必须启动新的远程对话时
+            // 依赖本地恢复历史。
             const recoveryHistoryPrefix = hasExplicitConversationHistory(messages)
                 ? ''
                 : buildRecoveryHistoryPrefix(agentSession.history);
@@ -2875,22 +2875,22 @@ const server = http.createServer(async (req, res) => {
                 const delta = buildDeltaPrompt(plan.messages, messages, toolReminder, MAX_UPSTREAM_PROMPT_CHARS, plan.includeSystem ? systemPrompt : '');
                 fullPrompt = delta.prompt;
                 promptCompacted = delta.compacted;
-                console.log(`${agentTag} Sending ${plan.messages.length} new message(s) to the existing DeepSeek chat (${fullPrompt.length} chars${delta.compacted ? ', compacted' : ''})`);
+                console.log(`${agentTag} 正在向现有 DeepSeek 对话发送 ${plan.messages.length} 条新消息（${fullPrompt.length} 字符${delta.compacted ? '，已压缩' : ''}）`);
             } else {
                 if (session.id) {
-                    console.log(`${agentTag} Starting a fresh DeepSeek chat: ${plan.reason}.`);
+                    console.log(`${agentTag} 正在开始新的 DeepSeek 对话：${plan.reason}。`);
                     resetRemoteSession(session);
                 }
                 fullPrompt = freshPromptBuild.prompt;
                 promptCompacted = freshPromptBuild.compacted;
                 if (freshPromptBuild.compacted) {
-                    console.log(`${agentTag} Compacted upstream prompt ${freshPromptBuild.originalChars} -> ${freshPromptBuild.promptChars} chars${freshPromptBuild.historyDropped ? ' (recovery history dropped)' : ''}`);
+                    console.log(`${agentTag} 已压缩上游提示词 ${freshPromptBuild.originalChars} -> ${freshPromptBuild.promptChars} 字符${freshPromptBuild.historyDropped ? '（已丢弃恢复历史）' : ''}`);
                 }
             }
             if (promptCompacted) markContextCompacted(res);
 
-            // Images: the new messages' images go into a reused chat, the
-            // conversation's most recent images into a new chat.
+            // 图片：新消息的图片进入复用的对话，
+            // 对话中最近的图片进入新对话。
             const attachments = IMAGE_UPLOAD_ENABLED ? {
                 delta: plan.mode === 'delta' ? collectImages(plan.messages) : [],
                 full: collectImages(messages),
@@ -2898,9 +2898,9 @@ const server = http.createServer(async (req, res) => {
             } : null;
 
             let lastAccount = null;
-            // Calls DeepSeek, replaying the request on another account when the
-            // current one is rejected (401/403) or throttled (429). A replay
-            // always starts a fresh chat, so it gets the self-contained prompt.
+            // 调用 DeepSeek；当前账号被拒绝（401/403）或被限流（429）时，
+            // 在另一个账号上重放请求。重放
+            // 总是开始新对话，因此它得到自包含的提示词。
             const callDeepSeek = async (promptText, freshPrompt = promptText, callAttachments = attachments) => {
                 for (let attempt = 0; ; attempt++) {
                     throwIfAborted(requestAbort.signal);
@@ -2915,14 +2915,14 @@ const server = http.createServer(async (req, res) => {
                             || !hasOtherReadyAccount(failedAccountId) || requestAbort.signal.aborted || deadlineHit()) {
                             throw error;
                         }
-                        console.log(`${agentTag} Account ${failedAccountId} failed (HTTP ${error.status}); retrying on another account.`);
+                        console.log(`${agentTag} 账号 ${failedAccountId} 失败（HTTP ${error.status}）；正在换另一个账号重试。`);
                         resetRemoteSession(session);
                         promptText = freshPrompt;
                     }
                 }
             };
 
-            // Reads the DeepSeek SSE stream — returns { content, reasoningContent, messageId, finishReason, modelError }
+            // 读取 DeepSeek SSE 流 — 返回 { content, reasoningContent, messageId, finishReason, modelError }
             async function readDeepSeekResponse(call, onProgress = null) {
                 let buffer = '';
                 let lastPath = null;
@@ -3004,7 +3004,7 @@ const server = http.createServer(async (req, res) => {
                     }
                 };
 
-                const decoder = new TextDecoder();  // one instance: preserves multi-byte (Cyrillic/emoji) split across chunks
+                const decoder = new TextDecoder();  // 单个实例：保留跨分块拆开的多字节字符（西里尔字母/表情符号）
                 for await (const chunk of readStreamWithTimeouts(call.resp)) {
                     buffer += decoder.decode(chunk, { stream: true });
                     const lines = buffer.split('\n');
@@ -3016,21 +3016,21 @@ const server = http.createServer(async (req, res) => {
                 if (buffer) handleLine(buffer);
                 if (onProgress) onProgress(fullContent, reasoningContent);
 
-                // DeepSeek marks an answer cut off at its output limit as
-                // INCOMPLETE; expose it as 'length' so continuation kicks in.
+                // DeepSeek 把在输出上限处被截断的答案标记为
+                // INCOMPLETE；将其暴露为 'length'，以便触发续写。
                 if (!finishReason && /^INCOMPLETE$/i.test(String(responseStatus || ''))) finishReason = 'length';
 
                 if (newMessageId) {
                     session.parentMessageId = newMessageId;
                     session.messageCount++;
                 } else {
-                    console.log(`${agentTag} WARNING: could not extract message_id`);
+                    console.log(`${agentTag} 警告：无法提取 message_id`);
                 }
                 session.remoteChars = (session.remoteChars || 0) + fullContent.length + reasoningContent.length;
 
                 if (fullContent.trim() && isRateLimitError(modelError)) {
                     const retryAfter = String(Math.ceil(RATE_LIMIT_COOLDOWN_MS / 1000));
-                    markAccountFailure(call.account, 429, 'rate limited in stream', retryAfter, RATE_LIMIT_COOLDOWN_MS);
+                    markAccountFailure(call.account, 429, '流中触发限流', retryAfter, RATE_LIMIT_COOLDOWN_MS);
                     throw createUpstreamHttpError(429, modelError.content, retryAfter);
                 }
 
@@ -3042,8 +3042,8 @@ const server = http.createServer(async (req, res) => {
             try {
                 const initialCall = await callDeepSeek(fullPrompt, freshPromptBuild.prompt);
                 if (initialCall.promptUsed !== fullPrompt) {
-                    // The planned delta could not be used (account rotation or
-                    // session rollover): the new chat got the full prompt.
+                    // 计划的增量无法使用（账号轮换或
+                    // 会话轮换）：新对话得到了完整提示词。
                     fullPrompt = initialCall.promptUsed;
                     if (freshPromptBuild.compacted) {
                         promptCompacted = true;
@@ -3052,11 +3052,11 @@ const server = http.createServer(async (req, res) => {
                 }
                 firstResult = await readDeepSeekResponse(initialCall, liveProgress());
             } catch (error) {
-                // A remote chat that overflowed is rejected with HTTP 400 even
-                // after one fresh-chat attempt. Let the compaction loop below
-                // retry with smaller prompts instead of failing immediately.
+                // 溢出的远程对话即使在一次新对话尝试后，仍会被以 HTTP 400 拒绝。
+                // 让下面的压缩循环
+                // 用更小的提示词重试，而不是立即失败。
                 if (!isContextTooLongError(error)) throw error;
-                console.log(`${agentTag} DeepSeek rejected the prompt as too long; retrying with a compacted prompt.`);
+                console.log(`${agentTag} DeepSeek 以提示词过长为由拒绝；正在用压缩后的提示词重试。`);
                 resetRemoteSession(session);
                 firstResult = { content: '', reasoningContent: '', finishReason: null, modelError: { type: 'error', content: error.message } };
             }
@@ -3064,24 +3064,24 @@ const server = http.createServer(async (req, res) => {
             let reasoningContent = sanitizeContent(firstResult.reasoningContent || '');
             let { finishReason, modelError } = firstResult;
             const elapsed = Date.now() - startTime;
-            console.log(`${agentTag} Got ${fullContent.length} chars (+${reasoningContent.length} reasoning chars) in ${elapsed}ms (msg#${session.messageCount})`);
+            console.log(`${agentTag} 已收到 ${fullContent.length} 字符（另有 ${reasoningContent.length} 个推理字符），耗时 ${elapsed}ms（msg#${session.messageCount}）`);
 
-            // Empty/context-overflow/rate-limit recovery. Each retry gets a
-            // fresh remote session and, for overflows, a smaller prompt;
-            // bounded attempts prevent retry storms.
+            // 空响应/上下文溢出/限流恢复。每次重试都得到一个
+            // 新的远程会话；对于溢出，还会得到更小的提示词；
+            // 有界的尝试次数可防止重试风暴。
             let retryAttempt = 0;
             while (!fullContent || fullContent.trim().length === 0) {
-                // Stop early if the client hung up or we've blown the request budget —
-                // no point burning more PoW solves + account quota for a dead socket.
+                // 如果客户端已挂断或已超出请求预算，就提前停止 —
+                // 没必要为一个已死的套接字再消耗 PoW 求解和账号配额。
                 if (clientGone) {
-                    console.log(`${agentTag} client disconnected; abandoning empty-retry loop`);
+                    console.log(`${agentTag} 客户端已断开连接；放弃空响应重试循环`);
                     resetRemoteSession(session);
                     return;
                 }
-                if (deadlineHit()) { console.log(`${agentTag} request deadline hit; stopping empty-retry loop`); break; }
+                if (deadlineHit()) { console.log(`${agentTag} 已达到请求截止时限；停止空响应重试循环`); break; }
                 const contextTooLong = isContextTooLongError(modelError);
                 if (!contextTooLong && isRateLimitError(modelError)) {
-                    markAccountFailure(lastAccount, 429, 'rate limited in stream', null, RATE_LIMIT_COOLDOWN_MS);
+                    markAccountFailure(lastAccount, 429, '流中触发限流', null, RATE_LIMIT_COOLDOWN_MS);
                     if (!hasOtherReadyAccount(lastAccount?.id)) break;
                 } else if (modelError && !contextTooLong) {
                     break;
@@ -3099,20 +3099,20 @@ const server = http.createServer(async (req, res) => {
                     promptCompacted = true;
                     markContextCompacted(res);
                 }
-                const reason = contextTooLong ? 'context-too-long response' : (modelError ? 'rate-limited response' : 'empty response');
-                console.log(`${agentTag} ${reason} (msg#${session.messageCount}, retry ${retryAttempt}/${MAX_EMPTY_RETRIES}, prompt=${retryPrompt.length} chars). Resetting session...`);
+                const reason = contextTooLong ? '上下文过长的响应' : (modelError ? '触发限流的响应' : '空响应');
+                console.log(`${agentTag} ${reason}（msg#${session.messageCount}，重试 ${retryAttempt}/${MAX_EMPTY_RETRIES}，prompt=${retryPrompt.length} 字符）。正在重置会话...`);
                 resetRemoteSession(session);
-                // Brief delay before retry to let DeepSeek breathe
+                // 重试前短暂延迟，让 DeepSeek 喘口气
                 await new Promise(r => setTimeout(r, Math.min(500 * retryAttempt, 1500)));
                 const retryCall = await callDeepSeek(retryPrompt);
                 const retryState = normalizeRetryResponse(await readDeepSeekResponse(retryCall, liveProgress()));
                 fullPrompt = retryPrompt;
                 modelError = retryState.modelError;
-                // A previous empty response may have carried finish_reason=length.
-                // Never leak it into a successful retry that supplied no reason.
+                // 先前的空响应可能带有 finish_reason=length。
+                // 绝不要把它泄露到未提供原因的成功重试中。
                 finishReason = retryState.finishReason;
                 if (retryState.content && retryState.content.trim().length > 0) {
-                    console.log(`${agentTag} Retry ${retryAttempt} succeeded`);
+                    console.log(`${agentTag} 重试 ${retryAttempt} 成功`);
                     fullContent = retryState.content;
                     reasoningContent = retryState.reasoningContent;
                 }
@@ -3125,9 +3125,9 @@ const server = http.createServer(async (req, res) => {
                 const errorType = failureClass.type;
                 const errorMessage = modelError?.content
                     || (timedOut
-                        ? 'DeepSeek request deadline reached while recovering an empty response'
-                        : `DeepSeek returned empty content after ${retryAttempt} retr${retryAttempt === 1 ? 'y' : 'ies'}`);
-                console.log(`${agentTag} ${errorType} after ${retryAttempt} retr${retryAttempt === 1 ? 'y' : 'ies'}. Giving up.`);
+                        ? '在恢复空响应期间已达到 DeepSeek 请求截止时限'
+                        : `DeepSeek 在 ${retryAttempt} 次重试后仍返回空内容`);
+                console.log(`${agentTag} ${errorType}，已重试 ${retryAttempt} 次。放弃。`);
                 const headers = {};
                 if (failureClass.status === 429) headers['Retry-After'] = String(Math.ceil(RATE_LIMIT_COOLDOWN_MS / 1000));
                 respondError(failureClass.status, {
@@ -3147,16 +3147,16 @@ const server = http.createServer(async (req, res) => {
                 return;
             }
 
-            // Auto-continuation: DeepSeek stopped at its output limit
-            // (finish_reason 'length' / status INCOMPLETE), so ask for the rest.
-            // Complete answers are never "continued", however long they are:
-            // appending extra text would corrupt large tool-call arguments.
+            // 自动续写：DeepSeek 在其输出上限处停止
+            //（finish_reason 'length' / status INCOMPLETE），因此请求其余部分。
+            // 完整的答案无论多长都绝不“续写”：
+            // 追加额外文本会损坏较大的工具调用参数。
             let continuationRounds = 0;
             const MAX_CONTINUATION = 2;
             while (finishReason === 'length' && continuationRounds < MAX_CONTINUATION) {
                 if (clientGone || deadlineHit()) break;
                 continuationRounds++;
-                console.log(`${agentTag} Response ${fullContent.length} chars (finish=${finishReason}). Auto-continuing (${continuationRounds}/${MAX_CONTINUATION})...`);
+                console.log(`${agentTag} 响应 ${fullContent.length} 字符（finish=${finishReason}）。正在自动续写（${continuationRounds}/${MAX_CONTINUATION}）...`);
                 await new Promise(r => setTimeout(r, 500));
                 const contBeforeId = session.accountId;
                 const continuationRecoveryPrompt = appendPromptInstruction(
@@ -3165,41 +3165,41 @@ const server = http.createServer(async (req, res) => {
                 );
                 let continuationCall;
                 try {
-                    // The reused chat already has this turn's images.
+                    // 复用的对话已经有本轮的图片。
                     continuationCall = await callDeepSeek('continue', continuationRecoveryPrompt, attachments && { ...attachments, delta: [] });
                 } catch (error) {
-                    // The answer so far is still useful: return it as truncated
-                    // (finish_reason 'length') instead of failing the request.
+                    // 目前为止的答案仍然有用：将其作为截断的答案返回
+                    //（finish_reason 'length'），而不是让请求失败。
                     if (requestAbort.signal.aborted) throw error;
-                    console.log(`${agentTag} Continuation failed (${error.message}); returning the partial answer`);
-                    // The call may have left an empty replacement chat behind.
+                    console.log(`${agentTag} 续写失败（${error.message}）；返回部分答案`);
+                    // 该调用可能留下了一个空的替代对话。
                     resetRemoteSession(session);
                     break;
                 }
                 const { account: contAccount } = continuationCall;
-                // A cross-account continuation is valid only when the call
-                // detected that reset and sent the full recovery prompt. If an
-                // unexpected rotation ever bypasses that guard, discard the new
-                // remote session before returning to the client (#20).
+                // 跨账号续写仅在该调用
+                // 检测到该重置并发送了完整恢复提示词时才有效。如果意外的
+                // 轮换绕过了该守卫，就在返回客户端之前丢弃新的
+                // 远程会话（#20）。
                 if (!isContinuationRecoverySafe(contBeforeId, continuationCall)) {
-                    console.log(`${agentTag} continuation rotated to ${contAccount.id} ≠ ${contBeforeId} — skipping (foreign session)`);
-                    continuationCall.resp.abortController?.abort(new Error('foreign session'));
+                    console.log(`${agentTag} 续写已轮换到 ${contAccount.id} ≠ ${contBeforeId} — 跳过（外部会话）`);
+                    continuationCall.resp.abortController?.abort(new Error('外部会话'));
                     resetRemoteSession(session);
                     break;
                 }
                 let contResult;
                 try {
-                    // Not streamed live: the continuation is only kept if it
-                    // passes the checks below; finish() sends the kept part.
+                    // 不做实时流式发送：续写内容仅在通过
+                    // 下面的检查后才保留；finish() 发送保留的部分。
                     contResult = await readDeepSeekResponse(continuationCall);
                     if (isRateLimitError(contResult.modelError)) {
                         const retryAfter = String(Math.ceil(RATE_LIMIT_COOLDOWN_MS / 1000));
-                        markAccountFailure(continuationCall.account, 429, 'rate limited in continuation', retryAfter, RATE_LIMIT_COOLDOWN_MS);
+                        markAccountFailure(continuationCall.account, 429, '续写时触发限流', retryAfter, RATE_LIMIT_COOLDOWN_MS);
                         throw createUpstreamHttpError(429, contResult.modelError.content, retryAfter);
                     }
                 } catch (error) {
                     if (requestAbort.signal.aborted || (Number(error?.status) === 429 && error?.type === 'rate_limit_error')) throw error;
-                    console.log(`${agentTag} Continuation stream failed (${error.message}); returning the partial answer`);
+                    console.log(`${agentTag} 续写流失败（${error.message}）；返回部分答案`);
                     resetRemoteSession(session);
                     break;
                 }
@@ -3209,23 +3209,23 @@ const server = http.createServer(async (req, res) => {
                     fullContent += contContent;
                     if (contReasoning) reasoningContent += (reasoningContent ? '\n' : '') + contReasoning;
                     finishReason = contResult.finishReason;
-                    console.log(`${agentTag} Continuation added ${contContent.length} chars (total: ${fullContent.length})`);
+                    console.log(`${agentTag} 续写新增 ${contContent.length} 字符（总计：${fullContent.length}）`);
                 } else {
-                    console.log(`${agentTag} Continuation returned nothing useful, stopping`);
+                    console.log(`${agentTag} 续写未返回有用内容，停止`);
                     break;
                 }
             }
 
             let toolCall = allowedToolNames.size > 0 ? parseToolCall(fullContent) : null;
             if (toolCall && !allowedToolNames.has(toolCall.name)) {
-                console.log(`${agentTag} Model requested unknown tool ${toolCall.name}; attempting format repair.`);
+                console.log(`${agentTag} 模型请求了未知工具 ${toolCall.name}；正在尝试修复格式。`);
                 toolCall = null;
             }
 
-            // Retry once if legacy, XML, or DSML tool markup was truncated or
-            // malformed. Never pass raw DSML through as a normal assistant turn.
+            // 如果旧式、XML 或 DSML 工具标记被截断或
+            // 格式错误，就重试一次。绝不要把原始 DSML 作为正常 assistant 轮次透传。
             if (allowedToolNames.size > 0 && !toolCall && looksLikeToolCallMarkup(fullContent) && !clientGone && !deadlineHit()) {
-                console.log(`${agentTag} Tool-call markup detected but invalid/truncated (${fullContent.length} chars). Retrying with stricter prompt...`);
+                console.log(`${agentTag} 检测到工具调用标记但无效/被截断（${fullContent.length} 字符）。正在用更严格的提示词重试...`);
                 resetRemoteSession(session);
                 await new Promise(r => setTimeout(r, 1000));
                 const strictPrompt = appendPromptInstruction(
@@ -3238,18 +3238,18 @@ const server = http.createServer(async (req, res) => {
                 if (retryContent2 && retryContent2.trim()) {
                     const retryTc = parseToolCall(retryContent2);
                     if (retryTc && allowedToolNames.has(retryTc.name)) {
-                        console.log(`${agentTag} Retry with strict prompt succeeded: ${retryTc.name}`);
+                        console.log(`${agentTag} 使用严格提示词重试成功：${retryTc.name}`);
                         fullContent = retryContent2;
                         reasoningContent = retryResult2.reasoningContent ? sanitizeContent(retryResult2.reasoningContent) : '';
                         toolCall = retryTc;
                     } else if (!looksLikeToolCallMarkup(retryContent2)) {
-                        // The model chose to answer in plain text this time.
-                        console.log(`${agentTag} Strict retry returned a plain answer instead of tool markup.`);
+                        // 模型这次选择用纯文本回答。
+                        console.log(`${agentTag} 严格重试返回了纯文本答案，而非工具标记。`);
                         fullContent = retryContent2;
                         reasoningContent = retryResult2.reasoningContent ? sanitizeContent(retryResult2.reasoningContent) : '';
                         finishReason = retryResult2.finishReason;
                     } else {
-                        console.log(`${agentTag} Retry still has broken tool markup. Returning a safe error instead of leaking it as text.`);
+                        console.log(`${agentTag} 重试仍包含损坏的工具标记。返回安全错误，而不将其作为文本泄露。`);
                         reasoningContent = retryResult2.reasoningContent ? sanitizeContent(retryResult2.reasoningContent) : reasoningContent;
                     }
                 }
@@ -3258,7 +3258,7 @@ const server = http.createServer(async (req, res) => {
             if (allowedToolNames.size > 0 && !toolCall && looksLikeToolCallMarkup(fullContent)) {
                 const failure = resetRemoteSession(session);
                 respondError(502, {
-                    message: 'DeepSeek returned malformed tool-call markup after one repair attempt',
+                    message: 'DeepSeek 在一次修复尝试后仍返回格式错误的工具调用标记',
                     type: 'malformed_tool_call',
                     agent: agentId,
                     failed_session_id: failure.failedSessionId,
@@ -3272,27 +3272,27 @@ const server = http.createServer(async (req, res) => {
                 return;
             }
 
-            // Check if tool results of the current turn contained a screenshot path.
-            // If so, and the response doesn't already have MEDIA:, inject it so the gateway
-            // delivers the file to Telegram.
+            // 检查本轮工具结果是否包含截图路径。
+            // 如果包含，且响应中尚无 MEDIA:，就注入它，以便网关
+            // 把文件投递到 Telegram。
             if (!toolCall && !fullContent.includes('MEDIA:')) {
                 const screenshotPaths = extractScreenshotPaths(messages);
                 if (screenshotPaths.length > 0) {
                     fullContent += '\n\n' + screenshotPaths.join('\n');
-                    console.log(`${agentTag} Injected MEDIA paths into response: ${screenshotPaths.join(', ')}`);
+                    console.log(`${agentTag} 已将 MEDIA 路径注入响应：${screenshotPaths.join(', ')}`);
                 }
             }
 
             if (clientGone) {
-                // The answer will never reach the client, so the remote chat
-                // now holds a turn the client does not know about.
+                // 答案永远不会到达客户端，因此远程对话
+                // 现在包含一个客户端不知道的轮次。
                 resetRemoteSession(session);
-                console.log(`${agentTag} client disconnected before the answer was sent; discarding it`);
+                console.log(`${agentTag} 客户端在答案发送前已断开连接；正在丢弃该答案`);
                 return;
             }
             if (!ephemeral) storeHistory(agentSession, prompt, fullContent, toolCall);
-            // Remember what the remote chat now holds, so the next request of
-            // this conversation sends only its new messages.
+            // 记住远程对话现在包含的内容，这样本对话的下一个请求
+            // 只发送其新消息。
             if (session.id) {
                 session.sentMessageKeys = plan.keys;
                 session.contextKey = contextKey;
@@ -3304,16 +3304,16 @@ const server = http.createServer(async (req, res) => {
 
             if (live) live.finish(openaiResponse);
             else sendCompletion(res, apiMode, false, openaiResponse);
-            console.log(`${agentTag} ${stream ? 'Streamed' : 'Response'} ${apiMode} (tool=${!!toolCall}, ${Date.now() - startTime}ms, ${fullContent.length} chars)`);
+            console.log(`${agentTag} ${stream ? '已流式发送' : '已响应'} ${apiMode}（tool=${!!toolCall}，${Date.now() - startTime}ms，${fullContent.length} 字符）`);
         } catch (e) {
-            console.log('[DS-API] Error:', e.message);
-            // If DeepSeek accepted a completion, the remote chat may now hold a
-            // turn the client never saw. Errors before that (PoW, chat
-            // creation, throttling) leave the chat intact for the next request.
+            console.log('[DS-API] 错误：', e.message);
+            // 如果 DeepSeek 接受了一次补全，远程对话现在可能包含一个
+            // 客户端从未见过的轮次。在此之前的错误（PoW、创建对话、
+            // 限流）会让对话保持完整，供下一个请求使用。
             const failure = remoteTouched && activeSession && activeSession.id ? resetRemoteSession(activeSession) : null;
             if (clientGone) return;
-            // Pool exhaustion / no-auth carry an explicit status so integrators see
-            // 429/503 (not a generic 500) and can honor Retry-After.
+            // 池耗尽/无认证携带显式状态，这样集成方看到的是
+            // 429/503（而不是通用的 500），并能遵循 Retry-After。
             const timedOut = isTimeoutError(e);
             const status = e.status || (timedOut ? 504 : 500);
             const headers = {};
@@ -3346,12 +3346,12 @@ async function runAuthScript() {
 
 function printStatus() {
     console.log(`\n${formatWatermark()}`);
-    console.log(`Auth: ${hasAuthConfig() ? '✅ OK' : '❌ не найден deepseek-auth.json'}`);
-    console.log(`Auth source: ${process.env.DEEPSEEK_AUTH_DIR || DS_CONFIG_PATH}`);
-    console.log(`Аккаунты: ${accounts.length ? accounts.map(a => `${a.id}${a.cooldownUntil > Date.now() ? ' (cooldown)' : ''}`).join(', ') : 'нет'}`);
-    console.log(`Рабочие модели: ${SUPPORTED_MODEL_IDS.join(', ')}`);
-    console.log('Нерабочие/скрытые aliases: ' + Object.keys(MODEL_CONFIGS).filter(id => !MODEL_CONFIGS[id].supported).join(', '));
-    console.log('Capabilities: GET /v1/model-capabilities');
+    console.log(`认证：${hasAuthConfig() ? '✅ 正常' : '❌ 未找到 deepseek-auth.json'}`);
+    console.log(`认证来源：${process.env.DEEPSEEK_AUTH_DIR || DS_CONFIG_PATH}`);
+    console.log(`账号：${accounts.length ? accounts.map(a => `${a.id}${a.cooldownUntil > Date.now() ? '（冷却中）' : ''}`).join(', ') : '无'}`);
+    console.log(`可用模型：${SUPPORTED_MODEL_IDS.join(', ')}`);
+    console.log('不可用/隐藏的别名：' + Object.keys(MODEL_CONFIGS).filter(id => !MODEL_CONFIGS[id].supported).join(', '));
+    console.log('功能：GET /v1/model-capabilities');
 }
 
 async function showStartupMenu() {
@@ -3361,14 +3361,14 @@ async function showStartupMenu() {
     }
     while (true) {
         printStatus();
-        console.log('\n=== Меню ===');
+        console.log('\n=== 菜单 ===');
         console.log(`ForgetMeAI: ${FORGETMEAI_WATERMARK}`);
-        console.log('1 - Авторизоваться / обновить DeepSeek login');
-        console.log('2 - Импортировать auth-файл / cookies');
-        console.log('3 - Показать модели и статусы');
-        console.log('4 - Запустить прокси (по умолчанию)');
-        console.log('5 - Выход');
-        let choice = await prompt('Ваш выбор (Enter = 4): ');
+        console.log('1 - 授权 / 更新 DeepSeek 登录');
+        console.log('2 - 导入 auth 文件 / cookies');
+        console.log('3 - 显示模型和状态');
+        console.log('4 - 启动代理（默认）');
+        console.log('5 - 退出');
+        let choice = await prompt('请选择（Enter = 4）：');
         if (!choice) choice = '4';
         if (choice === '1') {
             await runAuthScript();
@@ -3377,10 +3377,10 @@ async function showStartupMenu() {
             loadDeepSeekConfig({ fatal: false });
         } else if (choice === '3') {
             console.log(JSON.stringify(ALL_MODEL_CAPABILITIES, null, 2));
-            await prompt('\nНажмите Enter, чтобы вернуться в меню...');
+            await prompt('\n按 Enter 返回菜单...');
         } else if (choice === '4') {
             if (!hasAuthConfig()) {
-                console.log('Нужен deepseek-auth.json. Запустите пункт 1 или 2.');
+                console.log('需要 deepseek-auth.json。请运行第 1 或第 2 项。');
                 continue;
             }
             return true;
@@ -3394,44 +3394,44 @@ async function main() {
     printBanner();
     requireProxyApiKey(PROXY_API_KEY, isTruthy(process.env.REQUIRE_PROXY_API_KEY));
     if (!isLoopbackHost(HOST) && !PROXY_API_KEY) {
-        console.warn(`[DS-API] WARNING: HOST=${HOST} exposes the proxy without authentication. Set PROXY_API_KEY or bind to 127.0.0.1.`);
+        console.warn(`[DS-API] 警告：HOST=${HOST} 在无认证的情况下暴露了代理。请设置 PROXY_API_KEY 或绑定到 127.0.0.1。`);
     }
     const shouldStart = await showStartupMenu();
     if (!shouldStart) process.exit(0);
     server.on('error', (err) => {
-        if (err.code === 'EADDRINUSE') console.error(`[DS-API] FATAL: port ${PORT} already in use. Set PORT=<other> or stop the other instance.`);
-        else console.error('[DS-API] server error:', err);
+        if (err.code === 'EADDRINUSE') console.error(`[DS-API] 致命错误：端口 ${PORT} 已被占用。请设置 PORT=<其他> 或停止另一个实例。`);
+        else console.error('[DS-API] 服务器错误：', err);
         process.exit(1);
     });
-    // Periodically evict idle sessions (unref'd so it never keeps the process alive).
+    // 定期淘汰空闲会话（已 unref，因此它永远不会让进程保持存活）。
     setInterval(sweepIdleSessions, 10 * 60 * 1000).unref();
     server.listen(PORT, HOST, () => {
-        console.log(`[DS-API] Server on http://${HOST}:${PORT} (multi-agent sessions enabled)`);
+        console.log(`[DS-API] 服务器运行于 http://${HOST}:${PORT}（已启用多 agent 会话）`);
         console.log(`[DS-API] ${formatWatermark()}`);
         console.log('[DS-API] POST /v1/chat/completions (OpenAI Chat Completions, stream=true|false)');
-        console.log('[DS-API] POST /v1/messages — Anthropic Messages shim for Claude Code');
-        console.log('[DS-API] POST /v1/responses — OpenAI Responses API shim');
-        console.log('[DS-API] GET  /v1/models — supported OpenAI-compatible models');
-        console.log('[DS-API] GET  /v1/model-capabilities — real model mapping and capabilities');
-        console.log('[DS-API] GET  /v1/sessions — list active agent sessions');
-        console.log('[DS-API] POST /reset-session?agent=<id> — reset agent session');
-        console.log('[DS-API] POST /reset-session?agent=all — reset ALL sessions');
+        console.log('[DS-API] POST /v1/messages — 面向 Claude Code 的 Anthropic Messages 兼容层');
+        console.log('[DS-API] POST /v1/responses — OpenAI Responses API 兼容层');
+        console.log('[DS-API] GET  /v1/models — 受支持的 OpenAI 兼容模型');
+        console.log('[DS-API] GET  /v1/model-capabilities — 真实模型映射和功能');
+        console.log('[DS-API] GET  /v1/sessions — 列出活跃的 agent 会话');
+        console.log('[DS-API] POST /reset-session?agent=<id> — 重置 agent 会话');
+        console.log('[DS-API] POST /reset-session?agent=all — 重置所有会话');
     });
 }
 
 if (require.main === module) {
-    // Don't let a stray rejection/throw take the whole proxy down silently.
+    // 不要让偶然的 rejection/throw 静默地拖垮整个代理。
     process.on('unhandledRejection', (reason) => console.error('[DS-API] unhandledRejection:', reason));
     process.on('uncaughtException', (err) => console.error('[DS-API] uncaughtException:', err));
-    // Graceful shutdown: stop accepting, drain, then exit (force-exit after 10s).
+    // 优雅关闭：停止接受、排空，然后退出（10 秒后强制退出）。
     const shutdown = (sig) => {
-        console.log(`[DS-API] ${sig} received — shutting down…`);
+        console.log(`[DS-API] 已收到 ${sig} — 正在关闭…`);
         server.close(() => process.exit(0));
         setTimeout(() => process.exit(0), 10000).unref();
     };
     process.on('SIGTERM', () => shutdown('SIGTERM'));
     process.on('SIGINT', () => shutdown('SIGINT'));
-    main().catch(err => { console.error('[DS-API] FATAL:', err); process.exit(1); });
+    main().catch(err => { console.error('[DS-API] 致命错误：', err); process.exit(1); });
 }
 
 module.exports = {

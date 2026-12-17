@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "DeepSeek Auth Exporter",
+  "name": "DeepSeek 登录凭证导出",
   "version": "1.0",
-  "description": "Extract DeepSeek Chat credentials from cookies + localStorage for use with the web API proxy",
+  "description": "从 cookie + localStorage 提取 DeepSeek Chat 登录凭证，供 Web API 代理使用",
   "permissions": ["cookies", "storage"],
   "host_permissions": ["https://chat.deepseek.com/*", "https://*.deepseek.com/*"],
   "content_scripts": [

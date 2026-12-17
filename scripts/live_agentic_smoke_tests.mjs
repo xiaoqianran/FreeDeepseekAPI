@@ -27,90 +27,90 @@ const tools = [{
   type: 'function',
   function: {
     name: 'get_current_time',
-    description: 'Return current local time for a timezone. Use this whenever the user asks about current time.',
+    description: '返回某个时区的当前本地时间。只要用户问到当前时间就使用它。',
     parameters: { type: 'object', properties: { timezone: { type: 'string' } }, required: ['timezone'] }
   }
 }];
 
 const anthropicTools = [{
   name: 'get_current_time',
-  description: 'Return current local time for a timezone. Use this whenever the user asks about current time.',
+  description: '返回某个时区的当前本地时间。只要用户问到当前时间就使用它。',
   input_schema: { type: 'object', properties: { timezone: { type: 'string' } }, required: ['timezone'] }
 }];
 
 const responsesTools = [{
   type: 'function',
   name: 'get_current_time',
-  description: 'Return current local time for a timezone. Use this whenever the user asks about current time.',
+  description: '返回某个时区的当前本地时间。只要用户问到当前时间就使用它。',
   parameters: { type: 'object', properties: { timezone: { type: 'string' } }, required: ['timezone'] }
 }];
 
 const tests = [];
 function test(name, fn) { tests.push({name, fn}); }
 
-test('1 chat/completions plain', async () => {
-  const r = await post('/v1/chat/completions', { model: MODEL, user: `smoke-chat-${Date.now()}`, messages: [{ role: 'user', content: 'Reply exactly: OK_CHAT' }], stream: false });
+test('1 chat/completions 纯文本', async () => {
+  const r = await post('/v1/chat/completions', { model: MODEL, user: `smoke-chat-${Date.now()}`, messages: [{ role: 'user', content: '只回复：OK_CHAT' }], stream: false });
   assert(r.ok, `HTTP ${r.status}: ${r.text}`);
   const content = r.json?.choices?.[0]?.message?.content || '';
-  assert(/OK_CHAT/i.test(content), `unexpected content: ${content}`);
+  assert(/OK_CHAT/i.test(content), `内容不符合预期：${content}`);
   return summarizeText(content);
 });
 
-test('2 /v1/messages plain', async () => {
-  const r = await post('/v1/messages', { model: MODEL, max_tokens: 64, metadata: { user_id: `smoke-msg-${Date.now()}` }, messages: [{ role: 'user', content: 'Reply exactly: OK_MESSAGES' }], stream: false });
+test('2 /v1/messages 纯文本', async () => {
+  const r = await post('/v1/messages', { model: MODEL, max_tokens: 64, metadata: { user_id: `smoke-msg-${Date.now()}` }, messages: [{ role: 'user', content: '只回复：OK_MESSAGES' }], stream: false });
   assert(r.ok, `HTTP ${r.status}: ${r.text}`);
   const text = (r.json?.content || []).map(b => b.text || '').join('');
-  assert(/OK_MESSAGES/i.test(text), `unexpected content: ${text}`);
+  assert(/OK_MESSAGES/i.test(text), `内容不符合预期：${text}`);
   return summarizeText(text);
 });
 
-test('3 /v1/responses plain', async () => {
-  const r = await post('/v1/responses', { model: MODEL, user: `smoke-resp-${Date.now()}`, input: 'Reply exactly: OK_RESPONSES', stream: false });
+test('3 /v1/responses 纯文本', async () => {
+  const r = await post('/v1/responses', { model: MODEL, user: `smoke-resp-${Date.now()}`, input: '只回复：OK_RESPONSES', stream: false });
   assert(r.ok, `HTTP ${r.status}: ${r.text}`);
-  assert(/OK_RESPONSES/i.test(r.json?.output_text || ''), `unexpected output_text: ${r.json?.output_text}`);
+  assert(/OK_RESPONSES/i.test(r.json?.output_text || ''), `output_text 不符合预期：${r.json?.output_text}`);
   return summarizeText(r.json.output_text);
 });
 
-test('4 OpenAI tool calling parse', async () => {
-  const r = await post('/v1/chat/completions', { model: MODEL, user: `smoke-tool-oai-${Date.now()}`, messages: [{ role: 'user', content: 'What time is it in UTC? Use the available tool. Output only the tool request.' }], tools, tool_choice: 'auto', stream: false }, 180000);
+test('4 OpenAI 工具调用解析', async () => {
+  const r = await post('/v1/chat/completions', { model: MODEL, user: `smoke-tool-oai-${Date.now()}`, messages: [{ role: 'user', content: 'UTC 现在几点？使用可用的工具。只输出工具请求。' }], tools, tool_choice: 'auto', stream: false }, 180000);
   assert(r.ok, `HTTP ${r.status}: ${r.text}`);
   const msg = r.json?.choices?.[0]?.message || {};
   const tc = msg.tool_calls?.[0];
-  assert(tc?.function?.name === 'get_current_time', `no/incorrect tool_call: ${r.text}`);
-  assert(!msg.reasoning_content, `tool_call message leaked reasoning_content: ${r.text}`);
+  assert(tc?.function?.name === 'get_current_time', `没有 tool_call 或不正确：${r.text}`);
+  assert(!msg.reasoning_content, `tool_call 消息泄漏了 reasoning_content：${r.text}`);
   return `${tc.function.name} ${tc.function.arguments}`;
 });
 
-test('5 Anthropic tool calling parse', async () => {
-  const r = await post('/v1/messages', { model: MODEL, max_tokens: 128, metadata: { user_id: `smoke-tool-anth-${Date.now()}` }, messages: [{ role: 'user', content: 'What time is it in UTC? Use the available tool. Output only the tool request.' }], tools: anthropicTools, stream: false }, 180000);
+test('5 Anthropic 工具调用解析', async () => {
+  const r = await post('/v1/messages', { model: MODEL, max_tokens: 128, metadata: { user_id: `smoke-tool-anth-${Date.now()}` }, messages: [{ role: 'user', content: 'UTC 现在几点？使用可用的工具。只输出工具请求。' }], tools: anthropicTools, stream: false }, 180000);
   assert(r.ok, `HTTP ${r.status}: ${r.text}`);
   const block = (r.json?.content || []).find(b => b.type === 'tool_use');
-  assert(block?.name === 'get_current_time', `no/incorrect tool_use: ${r.text}`);
-  assert(!r.json?.reasoning_content, `Anthropic tool_use response leaked reasoning_content: ${r.text}`);
+  assert(block?.name === 'get_current_time', `没有 tool_use 或不正确：${r.text}`);
+  assert(!r.json?.reasoning_content, `Anthropic tool_use 响应泄漏了 reasoning_content：${r.text}`);
   return `${block.name} ${JSON.stringify(block.input)}`;
 });
 
-test('6 Responses tool calling parse', async () => {
+test('6 Responses 工具调用解析', async () => {
   const r = await post('/v1/responses', { model: MODEL, user: `smoke-tool-resp-${Date.now()}`, input: 'What time is it in UTC? Use the available tool. Output only the tool request.', tools: responsesTools, stream: false }, 180000);
   assert(r.ok, `HTTP ${r.status}: ${r.text}`);
   const item = (r.json?.output || []).find(o => o.type === 'function_call');
-  assert(item?.name === 'get_current_time', `no/incorrect function_call: ${r.text}`);
-  assert(!(r.json?.output || []).some(o => o.type === 'reasoning'), `Responses function_call output leaked reasoning item: ${r.text}`);
+  assert(item?.name === 'get_current_time', `没有 function_call 或不正确：${r.text}`);
+  assert(!(r.json?.output || []).some(o => o.type === 'reasoning'), `Responses function_call 输出泄漏了 reasoning 项：${r.text}`);
   return `${item.name} ${item.arguments}`;
 });
 
-test('7 Anthropic streaming tool calling stays tool-only', async () => {
-  const r = await post('/v1/messages', { model: MODEL, max_tokens: 256, metadata: { user_id: `smoke-tool-stream-${Date.now()}` }, messages: [{ role: 'user', content: 'Create a tiny script file named test-deepseek.py that prints the current date and time. Use the available tool. Output only the tool request.' }], tools: [{ name: 'write_file', description: 'Write a local file. Use this when the user asks you to create a file.', input_schema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } }], stream: true }, 180000);
+test('7 Anthropic 流式工具调用只含工具块', async () => {
+  const r = await post('/v1/messages', { model: MODEL, max_tokens: 256, metadata: { user_id: `smoke-tool-stream-${Date.now()}` }, messages: [{ role: 'user', content: '创建一个名为 test-deepseek.py 的小脚本文件，打印当前日期和时间。使用可用的工具。只输出工具请求。' }], tools: [{ name: 'write_file', description: '写入本地文件。用户要求创建文件时使用。', input_schema: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } }], stream: true }, 180000);
   assert(r.ok, `HTTP ${r.status}: ${r.text}`);
-  assert(/"type":"tool_use"/.test(r.text), `stream has no tool_use block: ${summarizeText(r.text)}`);
-  assert(!/"type":"text_delta"/.test(r.text), `tool stream included text deltas before/during tool_use: ${summarizeText(r.text)}`);
-  assert(!/reasoning_content|\[reasoning\]|reasoning_summary/.test(r.text), `tool stream leaked reasoning payload: ${summarizeText(r.text)}`);
-  return 'tool_use block without reasoning/text deltas';
+  assert(/"type":"tool_use"/.test(r.text), `流中没有 tool_use 块：${summarizeText(r.text)}`);
+  assert(!/"type":"text_delta"/.test(r.text), `工具流在 tool_use 之前/期间包含 text delta：${summarizeText(r.text)}`);
+  assert(!/reasoning_content|\[reasoning\]|reasoning_summary/.test(r.text), `工具流泄漏了推理内容：${summarizeText(r.text)}`);
+  return 'tool_use 块，无推理/文本 delta';
 });
 
-test('8 OpenAI multi-turn tool loop continues the same chat (#23, #30)', async () => {
+test('8 OpenAI 多轮工具循环延续同一聊天（#23、#30）', async () => {
   const user = `smoke-tool-loop-${Date.now()}`;
-  const messages = [{ role: 'user', content: 'What time is it in UTC? Use the available tool, then tell me the time you got.' }];
+  const messages = [{ role: 'user', content: 'UTC 现在几点？使用可用的工具，然后告诉我你得到的时间。' }];
   const first = await post('/v1/chat/completions', { model: MODEL, user, messages, tools, stream: false }, 180000);
   assert(first.ok, `HTTP ${first.status}: ${first.text}`);
   const tc = first.json?.choices?.[0]?.message?.tool_calls?.[0];
@@ -120,7 +120,7 @@ test('8 OpenAI multi-turn tool loop continues the same chat (#23, #30)', async (
   const second = await post('/v1/chat/completions', { model: MODEL, user, messages, tools, stream: false }, 180000);
   assert(second.ok, `HTTP ${second.status}: ${second.text}`);
   const content = second.json?.choices?.[0]?.message?.content || '';
-  assert(/13:37/.test(content), `final answer does not use the tool result: ${second.text}`);
+  assert(/13:37/.test(content), `最终回答没有使用工具结果：${second.text}`);
   return summarizeText(content);
 });
 
