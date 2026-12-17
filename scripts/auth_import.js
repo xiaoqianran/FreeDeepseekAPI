@@ -70,6 +70,9 @@ function normalizeAuth(input, extra = {}) {
     cookie,
     wasmUrl: String(input.wasmUrl || input.wasm_url || extra.wasmUrl || DEFAULT_WASM),
   };
+  // Keep the browser profile captured at login time, if present.
+  const profile = input.profile || extra.profile;
+  if (profile && typeof profile === 'object' && !Array.isArray(profile)) auth.profile = profile;
   return auth;
 }
 function validateAuth(auth) {

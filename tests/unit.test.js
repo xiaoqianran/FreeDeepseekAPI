@@ -1023,3 +1023,32 @@ test('systemd unit runs unprivileged, non-interactive and fail-closed', () => {
   // Node's JIT needs writable+executable memory.
   assert.doesNotMatch(unit, /^MemoryDenyWriteExecute=true$/m);
 });
+
+test('buildBaseHeaders replays the captured browser profile', () => {
+  const headers = serverInternals.buildBaseHeaders({
+    token: 't', cookie: 'c',
+    profile: {
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0',
+      language: 'zh-CN',
+      timezoneOffset: 28800,
+      acceptLanguage: 'zh-CN,zh;q=0.9',
+      secChUaPlatform: '"Windows"',
+      clientVersion: '2.1.0',
+    },
+  });
+  assert.match(headers['User-Agent'], /Windows NT/);
+  assert.equal(headers['x-client-locale'], 'zh-CN');
+  assert.equal(headers['x-client-timezone-offset'], '28800');
+  assert.equal(headers['Accept-Language'], 'zh-CN,zh;q=0.9');
+  assert.equal(headers['sec-ch-ua-platform'], '"Windows"');
+  assert.equal(headers['x-client-version'], '2.1.0');
+  assert.equal(headers['x-app-version'], '2.1.0');
+});
+
+test('buildBaseHeaders falls back to hardcoded values without a profile', () => {
+  const headers = serverInternals.buildBaseHeaders({ token: 't', cookie: 'c' });
+  assert.match(headers['User-Agent'], /Macintosh/);
+  assert.equal(headers['x-client-locale'], 'ru');
+  assert.equal(headers['x-client-timezone-offset'], '14400');
+  assert.equal(headers['Accept-Language'], undefined);
+});

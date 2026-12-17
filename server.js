@@ -310,13 +310,22 @@ const DS_FILE_POLL_MS = envNumber('DEEPSEEK_FILE_POLL_MS', 1000, 50);
 const COMPLETION_PATH = '/api/v0/chat/completion';
 const FILE_UPLOAD_PATH = '/api/v0/file/upload_file';
 function buildBaseHeaders(config = DS_CONFIG) {
-    return {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36",
+    // Browser profile captured at login time (scripts/deepseek_chrome_auth.js).
+    // Falls back to the previous hardcoded values for old auth files.
+    const profile = (config && typeof config.profile === 'object' && config.profile) || {};
+    const pick = (value, fallback) => {
+        const text = typeof value === 'number' ? String(value) : value;
+        return typeof text === 'string' && text.trim()
+            ? text.replace(/[\r\n]/g, '').slice(0, 512)
+            : fallback;
+    };
+    const headers = {
+        "User-Agent": pick(profile.userAgent, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"),
         "x-client-platform": "web",
-        "x-client-version": DS_CLIENT_VERSION,
-        "x-client-locale": "ru",
-        "x-client-timezone-offset": "14400",
-        "x-app-version": DS_CLIENT_VERSION,
+        "x-client-version": pick(profile.clientVersion, DS_CLIENT_VERSION),
+        "x-client-locale": pick(profile.clientLocale || profile.language, "ru"),
+        "x-client-timezone-offset": pick(profile.clientTimezoneOffset ?? profile.timezoneOffset, "14400"),
+        "x-app-version": pick(profile.appVersion || profile.clientVersion, DS_CLIENT_VERSION),
         "Authorization": `Bearer ${config.token || ''}`,
         "x-hif-dliq": config.hif_dliq || '',
         "x-hif-leim": config.hif_leim || '',
@@ -325,6 +334,18 @@ function buildBaseHeaders(config = DS_CONFIG) {
         "Cookie": config.cookie || '',
         "Content-Type": "application/json",
     };
+    // Optional headers: only sent when the real browser sent them too.
+    const optional = {
+        "Accept-Language": profile.acceptLanguage,
+        "sec-ch-ua": profile.secChUa,
+        "sec-ch-ua-mobile": profile.secChUaMobile,
+        "sec-ch-ua-platform": profile.secChUaPlatform,
+    };
+    for (const [name, value] of Object.entries(optional)) {
+        const text = pick(value, '');
+        if (text) headers[name] = text;
+    }
+    return headers;
 }
 function discoverAuthPaths() {
     if (process.env.DEEPSEEK_AUTH_DIR) {
@@ -3466,6 +3487,7 @@ module.exports = {
         accounts,
         selectAccountForSession,
         isProxyAuthorized,
+        buildBaseHeaders,
         loadProxyApiKey,
         requireProxyApiKey,
         isLoopbackHost,

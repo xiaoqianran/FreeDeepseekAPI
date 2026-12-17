@@ -338,7 +338,16 @@ function normalizeToken(raw) {
 async function readPageAuth(cdp) {
     const evalRes = await cdp.send('Runtime.evaluate', {
         expression: `(() => {
-      const out = {href: location.href, localStorage:{}, sessionStorage:{}, resources: []};
+      const out = {href: location.href, localStorage:{}, sessionStorage:{}, resources: [],
+        profile: {
+          userAgent: navigator.userAgent || '',
+          language: navigator.language || '',
+          languages: Array.from(navigator.languages || []),
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+          // Seconds east of UTC (e.g. Asia/Shanghai -> 28800), matching
+          // the x-client-timezone-offset header the web client sends.
+          timezoneOffset: -new Date().getTimezoneOffset() * 60,
+        }};
       for (let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); out.localStorage[k]=localStorage.getItem(k); }
       for (let i=0;i<sessionStorage.length;i++){ const k=sessionStorage.key(i); out.sessionStorage[k]=sessionStorage.getItem(k); }
       out.resources = performance.getEntriesByType('resource').map(r => r.name).filter(n => /wasm|chat\\/completion|pow|chat_session/.test(n)).slice(-100);
@@ -385,13 +394,32 @@ async function readPageAuth(cdp) {
 
     let hif_dliq = '',
         hif_leim = '';
+    // Real browser profile headers, captured from the page's own requests
+    // so the proxy can replay them instead of hardcoded values.
+    const profileHeaders = {};
+    const PROFILE_HEADER_KEYS = {
+        'user-agent': 'userAgent',
+        'accept-language': 'acceptLanguage',
+        'sec-ch-ua': 'secChUa',
+        'sec-ch-ua-mobile': 'secChUaMobile',
+        'sec-ch-ua-platform': 'secChUaPlatform',
+        'x-client-version': 'clientVersion',
+        'x-app-version': 'appVersion',
+        'x-client-locale': 'clientLocale',
+        'x-client-timezone-offset': 'clientTimezoneOffset',
+    };
     for (const ev of cdp.events) {
         const headers = ev.params?.headers || ev.params?.request?.headers;
         if (!headers) continue;
+        const reqUrl = ev.params?.request?.url || '';
+        const fromDeepSeek = !reqUrl || /deepseek\.com/.test(reqUrl);
         for (const [k, v] of Object.entries(headers)) {
             const lk = k.toLowerCase();
             if (lk === 'x-hif-dliq') hif_dliq = String(v);
             if (lk === 'x-hif-leim') hif_leim = String(v);
+            if (fromDeepSeek && PROFILE_HEADER_KEYS[lk] && v) {
+                profileHeaders[PROFILE_HEADER_KEYS[lk]] = String(v);
+            }
             if (
                 lk === 'authorization' &&
                 !token &&
@@ -404,11 +432,15 @@ async function readPageAuth(cdp) {
     const wasmUrl =
         (pageState.resources || []).find((u) => /sha3.*\.wasm/.test(u)) ||
         'https://fe-static.deepseek.com/chat/static/sha3_wasm_bg.7b9ca65ddd.wasm';
+    // Page-reported values first, then the page's own request headers
+    // (the most faithful copy of what this browser actually sends).
+    const profile = { ...(pageState.profile || {}), ...profileHeaders };
     return {
         token,
         cookie,
         hif_dliq,
         hif_leim,
+        profile,
         wasmUrl,
         baseUrl: 'https://chat.deepseek.com',
         href: pageState.href,
