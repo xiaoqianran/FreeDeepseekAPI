@@ -2,7 +2,7 @@
 
 ## 概述
 
-默认后端为 WuxiGPT Chrome 插件桥接：直接运行 `npm start`，API 地址为 `http://127.0.0.1:9655/v1`，模型为 `wuxigpt`，支持文本多轮及流式补全，暂不支持工具调用或图片输入。以下 DeepSeek 专属 API 说明需显式设置 `BACKEND=deepseek` 后使用。
+默认后端为 WuxiGPT Chrome 插件桥接：直接运行 `npm start`，API 地址为 `http://127.0.0.1:9655/v1`，模型为 `wuxigpt`，支持文本多轮及流式补全，支持客户端函数工具调用，暂不支持图片输入。以下 DeepSeek 专属 API 说明需显式设置 `BACKEND=deepseek` 后使用。
 
 FreeDeepseekAPI 把 **DeepSeek Web 聊天**（`chat.deepseek.com`）暴露为本地的
 OpenAI 与 Anthropic 兼容端点。Agent 和 SDK（Hermes、Cline、

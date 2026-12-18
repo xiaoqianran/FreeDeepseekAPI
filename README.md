@@ -20,7 +20,7 @@
   <a href="#-open-webui">Open WebUI</a>
 </p>
 
-FreeDeepseekAPI 默认通过 **WuxiGPT Chrome 插件**提供本地 OpenAI 兼容 API；也可显式设置 `BACKEND=deepseek` 直连 DeepSeek Web Chat。下方 DeepSeek 专属授权、模型、工具调用、图片和无头部署说明仅适用于该可选模式。
+FreeDeepseekAPI 默认通过 **WuxiGPT Chrome 插件**提供本地 OpenAI 兼容 API；也可显式设置 `BACKEND=deepseek` 直连 DeepSeek Web Chat。下方 DeepSeek 专属授权、模型、图片和无头部署说明仅适用于该可选模式。
 
 DeepSeek 直连模式通过独立 Chrome Profile 获取登录凭证；默认 WuxiGPT 模式不读取这些凭证，仅通过已登录网页的插件桥接。
 
@@ -94,7 +94,40 @@ ForgetMeAI: https://t.me/forgetmeai
 npm start
 ```
 
-无需 DeepSeek 授权或启动菜单。API 地址为 `http://127.0.0.1:9655/v1`，模型为 `wuxigpt`，桥接端口为 8766。支持文本多轮和流式回复，暂不支持工具调用或图片输入。
+无需 DeepSeek 授权或启动菜单。API 地址为 `http://127.0.0.1:9655/v1`，模型为 `wuxigpt`，桥接端口为 8766。支持文本多轮和流式回复，支持客户端函数工具调用，暂不支持图片输入。
+
+### WuxiGPT 接入 Pi Coding Agent
+
+更新后重启 Node 服务，在 Chrome 扩展管理页重新加载插件并刷新对话页。将以下提供商合并到 Pi 的 ~/.pi/agent/models.json 中，保留其他已有提供商。
+
+~~~json
+{
+  "providers": {
+    "wuxigpt": {
+      "baseUrl": "http://127.0.0.1:9655/v1",
+      "api": "openai-responses",
+      "apiKey": "no_key",
+      "compat": {
+        "sendSessionAffinityHeaders": true,
+        "sessionAffinityFormat": "openai"
+      },
+      "models": [
+        { "id": "wuxigpt", "name": "WuxiGPT", "input": ["text"], "reasoning": false }
+      ]
+    }
+  }
+}
+~~~
+
+no_key 仅适用于未启用鉴权的本机代理。启用鉴权时请使用代理密钥对应的环境变量。Pi 中通过 /model 选择 wuxigpt。也可以将 api 设置为 openai-completions。
+
+- 支持 /v1/responses、/v1/chat/completions 和 /v1/messages。网页生成调用请求，代理校验并转换，Pi 执行工具后回传结果。代理不会执行网页给出的命令。
+- 支持 auto、none、required 与指定函数。多个调用请使用单个 tool_calls 数组，最多 32 项。parallel_tool_calls 为 false 时只接受一项。实际执行顺序由客户端控制。网页生成不保证遵守约束，格式或参数无效时最多重新生成一次。
+- 无工具时保留实时流式输出。启用工具时先等待完整正文，期间发送 SSE 保活，再返回文本或结构化调用。代理仅检查常用参数约束，客户端仍须验证完整 schema 和操作权限。
+- 请为不同对话提供独立的 x-agent-session 或 session_id，并携带完整对话历史及调用 ID。切换网页或重建会话时依靠客户端历史恢复，不支持仅通过 previous_response_id 找回历史。
+- 提示词、工具定义和工具结果会发送给 WuxiGPT 网页。请先用无敏感信息的测试目录验证读取文件和回传结果，不要在要求数据完全离线的场景中使用。
+
+**参考项目**　WuxiGPT 的 Pi 接入、增量消息处理、工具调用解析与异常恢复设计参考了 [panprofit/ds-api-proxy](https://github.com/panprofit/ds-api-proxy)。本项目沿用自己的 Chrome 插件桥接和协议转换实现。
 
 ### 可选：DeepSeek 直连
 
@@ -800,5 +833,5 @@ npm start
 
 无需设置 BACKEND；如要改用 DeepSeek，设置 BACKEND=deepseek。启动后，本机 API 默认位于 127.0.0.1:9655，桥接端口为 8766。
 在 Chrome 扩展管理页加载 chrome-extension 目录，按网站正常登录 WuxiGPT 并保持对话页打开。
-客户端选择模型 wuxigpt，接口为 /v1/chat/completions。支持文本多轮和流式响应，暂不支持工具调用或图片输入。
+客户端选择模型 wuxigpt，接口为 /v1/chat/completions。支持文本多轮和流式响应，支持客户端函数工具调用，暂不支持图片输入。
 仅在有权使用该站点并允许自动化的环境中使用；请勿向未授权客户端暴露 API。

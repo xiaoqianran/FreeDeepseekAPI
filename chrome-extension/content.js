@@ -122,6 +122,13 @@ async function doAsk(task, send) {
           }
         }
       } else if (Date.now() - lastChange >= stableMs) {
+        // 工具模式仅在生成结束后读取最终正文，避免暂停时提交半截参数。
+        if (task.tools) {
+          const stop = document.querySelector(sel.stop || 'button[aria-label*="停止生成"],button[aria-label*="Stop generating" i]');
+          if (stop?.getClientRects().length || box.getAttribute("aria-busy") === "true" ||
+              document.querySelector(inputSel)?.disabled) continue;
+          if (Date.now() - lastChange < Math.max(stableMs, 3000)) continue;
+        }
         if (!isTransient(raw)) {
           const { reply, reasoning } = splitAnswer(box, thinkingSel);
           if (!isTransient(reply)) return send({ ok: true, done: true, reply, reasoning, chatId: getChatId() });

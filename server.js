@@ -1009,7 +1009,7 @@ function compactToolSchema(value) {
 
 const TOOL_CALL_FORMAT = '{"tool_call":{"name":"<function_name>","arguments":{...}}}';
 
-function formatToolDefinitions(tools) {
+function formatToolDefinitions(tools, parallel = false, web = false) {
     if (!tools || tools.length === 0) return '';
     const rawSchemaChars = tools.reduce((total, tool) => {
         try { return total + JSON.stringify(tool?.function?.parameters || {}).length; }
@@ -1018,15 +1018,15 @@ function formatToolDefinitions(tools) {
     const compactSchemas = rawSchemaChars > Math.floor(MAX_UPSTREAM_PROMPT_CHARS * 0.4);
     let text = '\n\n--- TOOL REQUEST SYSTEM ---\n';
     text += 'You are an AI that ONLY REASONS and REQUESTS tool executions. You do NOT run any commands yourself.\n';
-    text += 'When you need data from the local server or need to change something there, REQUEST exactly one tool call using exactly this JSON format:\n';
+    text += 'When you need data from the local server or need to change something there, REQUEST ' + (parallel ? 'one or more tool calls' : 'exactly one tool call') + ' using exactly this JSON format:\n';
     text += `${TOOL_CALL_FORMAT}\n\n`;
     text += 'Your response will be sent to the local gateway, which executes the command and sends the output back in the next message.\n\n';
     text += 'RULES:\n';
     text += '1. You ONLY output the tool request — you never run anything yourself\n';
     text += '2. Do NOT simulate, guess, or fabricate command output — wait for the actual result\n';
-    text += '3. The tool runs on ' + SERVER_HOST + ' (' + SERVER_PUBLIC_IP + '), the local server — NOT on DeepSeek\n';
+    text += web ? '3. Tools run on the client. Use only the declared names and parameters.\n' : '3. The tool runs on ' + SERVER_HOST + ' (' + SERVER_PUBLIC_IP + '), the local server — NOT on DeepSeek\n';
     text += '4. After the tool executes, the result will be sent to you as a new message starting with [Tool Result]\n';
-    text += '5. A tool request contains nothing but that JSON: no explanation before or after it, no Markdown code fence, one tool per response\n';
+    text += '5. A tool request contains nothing but that JSON: no explanation before or after it, no Markdown code fence, ' + (parallel ? 'one JSON object' : 'one tool') + ' per response\n';
     text += '6. Arguments must be valid JSON: escape backslashes (C:\\\\Users\\\\me), double quotes and newlines (\\n) inside strings. Keep arguments compact.\n';
     text += '7. When no tool is needed (for example the task is finished), answer normally in plain text without any tool_call JSON\n\n';
     text += 'Available functions:\n';
@@ -1632,15 +1632,15 @@ function buildUsage(prompt, content, reasoningContent = '') {
 }
 
 function buildToolCallResponse(toolCall, model = 'deepseek-default', prompt = '', reasoningContent = '') {
-    const id = 'call_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
+    const calls = Array.isArray(toolCall) ? toolCall : [toolCall];
     const message = {
         role: 'assistant',
         content: null,
-        tool_calls: [{
-            id: id,
+        tool_calls: calls.map(call => ({
+            id: 'call_' + crypto.randomUUID(),
             type: 'function',
-            function: { name: toolCall.name, arguments: toolCall.arguments }
-        }]
+            function: { name: call.name, arguments: call.arguments }
+        }))
     };
     // 不要把推理内容附加到工具调用轮次。某些智能体客户端把任何
     // 推理/文本载荷都当作最终助手回答, 并停止其工具循环。
@@ -1942,7 +1942,7 @@ function toResponsesResponse(openaiResp, ids = {}) {
     }
     if (hasToolCalls) {
         for (const tc of msg.tool_calls) {
-            output.push({ type: 'function_call', id: 'fc_' + tc.id, call_id: tc.id, name: tc.function.name, arguments: tc.function.arguments || '{}' });
+            output.push({ type: 'function_call', status: 'completed', id: 'fc_' + tc.id, call_id: tc.id, name: tc.function.name, arguments: tc.function.arguments || '{}' });
         }
     } else {
         output.push({ id: ids.message || 'msg_' + Date.now(), type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: msg.content || '', annotations: [] }] });
@@ -2656,7 +2656,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && (url.pathname === '/v1/model-capabilities' || url.pathname === '/api/model-capabilities')) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         if (IS_WUXIGPT) {
-            res.end(JSON.stringify({ object: 'model_capabilities', data: [{ id: 'wuxigpt', capabilities: { chat: true, streaming: true, tools: false, vision: false } }] }));
+            res.end(JSON.stringify({ object: 'model_capabilities', data: [{ id: 'wuxigpt', capabilities: { chat: true, streaming: true, tools: true, vision: false } }] }));
             return;
         }
         res.end(JSON.stringify({ object: 'model_capabilities', watermark: FORGETMEAI_WATERMARK, data: ALL_MODEL_CAPABILITIES }));
@@ -2819,7 +2819,9 @@ const server = http.createServer(async (req, res) => {
             }
             // 使用远程 IP 做会话隔离（本地得到 'dev-agent'，外部按 IP 区分）
             const remoteAddr = req.socket.remoteAddress || 'unknown';
-            const requestedSession = req.headers['x-agent-session'] || params.session || params.user;
+            const affinity = req.headers['session_id'] || req.headers['x-session-affinity'] ||
+                req.headers['x-session-id'] || req.headers['session-id'];
+            const requestedSession = req.headers['x-agent-session'] || (IS_WUXIGPT && affinity) || params.session || params.user;
             const agentId = requestedSession
                 ? String(requestedSession)
                 : ((remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1') ? 'dev-agent' : remoteAddr);
@@ -2841,6 +2843,87 @@ const server = http.createServer(async (req, res) => {
                 return;
             }
 
+            if (IS_WUXIGPT) {
+                const { policy, parseReply } = require('./lib/tool_calls');
+                let rules;
+                try { rules = policy(params, tools); }
+                catch (e) { return respondError(400, { type: 'invalid_request_error', message: e.message }); }
+                const enabled = rules.schemas.size > 0;
+                const bridge = require('./lib/wuxigpt_bridge').getBridge();
+                // 同名工具可并行调用，保留每个请求和结果的配对标识。
+                const names = buildToolNameIndex(messages);
+                const history = messages.map(m => {
+                    if (m.role === 'tool' && m.tool_call_id) return { ...m,
+                        name: m.name || names.get(m.tool_call_id), content: '[call_id=' + m.tool_call_id + '] ' + normalizeMessageContent(m.content) };
+                    if (m.role === 'assistant' && m.tool_calls?.length) return { ...m,
+                        content: [normalizeMessageContent(m.content), ...m.tool_calls.map(tc =>
+                            '[call_id=' + tc.id + '] ' + toolCallAsPromptText(tc))].filter(Boolean).join('\n'),
+                        tool_calls: [] };
+                    return m;
+                });
+                const { prompt, systemPrompt } = formatMessages(history, []);
+                const system = [systemPrompt, formatToolDefinitions(rules.available, rules.parallel, true), rules.instruction]
+                    .filter(Boolean).join('\n');
+                if (enabled && system.length >= MAX_UPSTREAM_PROMPT_CHARS) {
+                    return respondError(400, { type: 'invalid_request_error', message: '系统指令和工具定义超出上下文预算' });
+                }
+                const freshPrompt = buildBoundedPrompt(system, '', prompt).prompt;
+                const reminder = enabled ? '[Tool reminder] ' + [...rules.schemas.keys()].join(', ') +
+                    ' ' + TOOL_CALL_FORMAT + ' ' + rules.instruction : '';
+                const turn = { id: true, contextKey: hashText(system),
+                    sentMessageKeys: history.filter(m => !isSystemRole(m.role)).map(conversationMessageKey) };
+                const plan = previous => {
+                    if (!previous?.accepted) return null;
+                    const next = planSessionTurn(previous, history, turn.contextKey);
+                    if (next.mode !== 'delta') return null;
+                    return buildDeltaPrompt(next.messages, messages, reminder, MAX_UPSTREAM_PROMPT_CHARS,
+                        next.includeSystem ? system : '').prompt;
+                };
+                const input = messages.map(m => normalizeMessageContent(m.content)).join('\n');
+                if (stream) {
+                    live = createStreamWriter(res, apiMode, { model: requestedModel, promptTokens: estimateTokens(input) });
+                    keepAliveTimer = setInterval(() => {
+                        if (!clientGone && Date.now() - Math.max(requestStartedAt, live.lastWriteAt) >= STREAM_KEEPALIVE_MS) live.keepAlive();
+                    }, 1000);
+                    keepAliveTimer.unref();
+                }
+                const push = live && !enabled && live.source('content');
+                const think = live && !enabled && live.source('reasoning');
+                try {
+                    await bridge.ensureStarted();
+                    for (let attempt = 0; attempt < 2; attempt++) {
+                        const remaining = REQUEST_DEADLINE_MS - (Date.now() - requestStartedAt);
+                        if (clientGone) return;
+                        if (remaining <= 0) throw Error('请求超时');
+                        const result = await bridge.askContinuation(agentId, {
+                            freshPrompt: attempt ? appendPromptInstruction(freshPrompt,
+                                'Invalid format. Use only declared tools and complete JSON arguments. ' + rules.instruction) : freshPrompt,
+                            plan: attempt ? () => null : plan, turn, tools: enabled, signal: requestAbort.signal,
+                            timeoutSec: Math.ceil(remaining / 1000),
+                            onDelta: push ? (body, reasoning) => { if (reasoning) think(reasoning); if (body) push(body); } : null,
+                        });
+                        if (clientGone) return;
+                        let calls;
+                        try {
+                            calls = parseReply(result.reply, rules, { parseJsonLenient, coerceToolCallObject, parseToolCall, looksLikeToolCallMarkup });
+                        } catch {
+                            if (!attempt) continue;
+                            return respondError(502, { type: 'malformed_tool_call', message: '工具调用校验失败，已重试一次' });
+                        }
+                        const response = calls.length
+                            ? buildToolCallResponse(calls, requestedModel, input)
+                            : buildTextResponse(result.reply, input, requestedModel, result.reasoning);
+                        turn.accepted = true;
+                        if (live) live.finish(response);
+                        else sendCompletion(res, apiMode, false, response);
+                        return;
+                    }
+                } catch (e) {
+                    if (!clientGone) respondError(502, { type: 'wuxigpt_bridge_error', message: e.message });
+                }
+                return;
+            }
+
             const { prompt, systemPrompt, toolReminder } = formatMessages(messages, tools);
             // 用量统计时，计算客户端的原始输入 — 而不是
             // 代理展开后的 fullPrompt（system + 注入的工具 + 历史）— 这样
@@ -2849,72 +2932,6 @@ const server = http.createServer(async (req, res) => {
             const allowedToolNames = new Set(tools
                 .filter(tool => tool?.type === 'function' && tool.function?.name)
                 .map(tool => tool.function.name));
-
-            // === wuxigpt 后端（多轮 chat + 真·流式）===
-            // 直连已跑通的浏览器桥接，按 agentId 复用同一个 wuxigpt 网页会话：
-            //  - 首轮/切主/超时 → 新建对话并发送自包含完整对话（freshPrompt）；
-            //  - 同 agent 续聊 → 不新建，只发最新一条，靠页面自身记忆。
-            // stream=true 时边生成边把累计增量推给 createStreamWriter → 真·逐段流式。
-            // 跳过 DeepSeek 的账号池、PoW、SSE 解析。暂不支持工具调用（带 tools 退化为纯文本）。
-            if (IS_WUXIGPT) {
-                const { getBridge } = require('./lib/wuxigpt_bridge');
-                const bridge = getBridge();
-                try { await bridge.ensureStarted(); }
-                catch (e) {
-                    respondError(500, { message: `wuxigpt 桥接服务启动失败（端口可能已被占用）：${e.message}`, type: 'bridge_start_error' });
-                    return;
-                }
-
-                // 两种提示词：
-                //  - freshPrompt：新会话（页面没有记忆）时发送的自包含完整对话。
-                //  - continuePrompt：续聊时只发最新一条 user，交给页面自身记忆。
-                const convoText = messages
-                    .filter(m => m.role !== 'system' && m.role !== 'developer')
-                    .map(m => `${m.role === 'assistant' ? '助手' : '用户'}: ${normalizeMessageContent(m.content)}`)
-                    .join('\n');
-                const freshPrompt = [systemPrompt, convoText].filter(Boolean).join('\n\n');
-                const lastUserMsg = [...messages].reverse().find(m => m.role === 'user');
-                const continuePrompt = lastUserMsg ? normalizeMessageContent(lastUserMsg.content) : convoText;
-
-                // stream=true：先建 writer，桥接每来一段增量就 push 累计文本（内部自动 diff）。
-                // reasoning 走 source('reasoning')（仅当页面确有独立思考块、content 已拆出时才非空）。
-                let wgLive = null, wgPush = null, wgPushReason = null, wgKeep = null;
-                if (stream) {
-                    wgLive = createStreamWriter(res, apiMode, { model: requestedModel, promptTokens: estimateTokens(clientPromptText) });
-                    wgPush = wgLive.source('content');
-                    wgPushReason = wgLive.source('reasoning');
-                    wgKeep = setInterval(() => {
-                        if (Date.now() - Math.max(requestStartedAt, wgLive.lastWriteAt) >= STREAM_KEEPALIVE_MS) wgLive.keepAlive();
-                    }, 1000);
-                    wgKeep.unref();
-                }
-                console.log(`${agentTag} [wuxigpt] 请求到达（stream=${stream}，fresh上下文 ${freshPrompt.length} 字）`);
-                let result;
-                try {
-                    result = await bridge.askContinuation(agentId, {
-                        freshPrompt,
-                        continuePrompt,
-                        timeoutSec: Math.ceil(REQUEST_DEADLINE_MS / 1000),
-                        onDelta: stream ? (content, reasoning) => {
-                            if (wgPushReason && reasoning) wgPushReason(reasoning);
-                            if (wgPush && content) wgPush(content);
-                        } : null,
-                    });
-                } catch (e) {
-                    if (wgKeep) clearInterval(wgKeep);
-                    if (wgLive) wgLive.fail(502, { message: `wuxigpt 桥接失败：${e.message}`, type: 'wuxigpt_bridge_error' });
-                    else respondError(502, { message: `wuxigpt 桥接失败：${e.message}`, type: 'wuxigpt_bridge_error', ...(e.partial ? { partial: e.partial } : {}) });
-                    return;
-                }
-                if (wgKeep) clearInterval(wgKeep);
-                const { reply: wgptReply, fresh, reasoning: wgptReasoning } = result;
-
-                const wgptResponse = buildTextResponse(wgptReply, clientPromptText, requestedModel, wgptReasoning || '');
-                if (wgLive) wgLive.finish(wgptResponse);
-                else sendCompletion(res, apiMode, false, wgptResponse);
-                console.log(`${agentTag} [wuxigpt] ${stream ? '已流式发送' : '已响应'} ${apiMode}（fresh=${fresh}，reasoning=${(wgptReasoning || '').length}字，${Date.now() - requestStartedAt}ms，${wgptReply.length} 字符）`);
-                return;
-            }
 
             // stream=true：纯文本答案在 DeepSeek 还在
             // 书写时就发给客户端。有工具时，答案可能最终是
