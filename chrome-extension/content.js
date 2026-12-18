@@ -77,14 +77,15 @@ function toolReply(box, reply) {
   const blocks = box.querySelectorAll("pre code");
   if (blocks.length !== 1) return reply;
   const code = textOf(blocks[0]);
-  if (!/^\{\s*"(?:tool_calls?|function_call)"\s*:/.test(code)) return reply;
+  const rawTool = /^<raw_tool\b/i.test(code);
+  if (!rawTool && !/^\{\s*"(?:tool_calls?|function_call)"\s*:/.test(code)) return reply;
   const index = reply.indexOf(code);
   if (index < 0) return reply;
   const before = reply.slice(0, index).trim();
   const after = reply.slice(index + code.length).trim();
-  const toolbar = /^(?:json|tool_calls?|复制(?:代码)?|copy(?: code)?)$/i;
+  const toolbar = /^(?:json|tool_calls?|raw_tool|复制(?:代码)?|copy(?: code)?)$/i;
   return [before, after].every(s => !s || s.split(/\r?\n/).every(line => toolbar.test(line.trim())))
-    ? code : reply;
+    ? (rawTool ? blocks[0].textContent.trim() : code) : reply;
 }
 
 async function doAsk(task, send) {

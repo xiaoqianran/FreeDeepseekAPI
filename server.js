@@ -1042,7 +1042,8 @@ function formatToolDefinitions(tools, parallel = false, web = false) {
         }
     }
     text += '\n--- END TOOL REQUEST SYSTEM ---\n';
-    text += `\nREMEMBER: Request a tool only with ${TOOL_CALL_FORMAT}. Never simulate results.`;
+    text += web ? '\nFor JSON calls follow the rules above. Explicit alternative formats below are also allowed.' :
+        `\nREMEMBER: Request a tool only with ${TOOL_CALL_FORMAT}. Never simulate results.`;
     return text;
 }
 
@@ -2897,7 +2898,7 @@ const server = http.createServer(async (req, res) => {
                         if (remaining <= 0) throw Error('请求超时');
                         const result = await bridge.askContinuation(agentId, {
                             freshPrompt: attempt ? appendPromptInstruction(freshPrompt,
-                                'Invalid format. Use only declared tools and complete JSON arguments. ' + rules.instruction) : freshPrompt,
+                                'Invalid or incomplete call. Retry with one shorter, complete call using the declared JSON or raw_tool format. Do not omit closing delimiters. ' + rules.instruction) : freshPrompt,
                             plan: attempt ? () => null : plan, turn, tools: enabled, signal: requestAbort.signal,
                             timeoutSec: Math.ceil(remaining / 1000),
                             onDelta: push ? (body, reasoning) => { if (reasoning) think(reasoning); if (body) push(body); } : null,
