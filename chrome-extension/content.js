@@ -1,9 +1,10 @@
+(() => {
 // content.js —— 注入到 wuxigpt 对话页（FreeDeepseekAPI 浏览器桥接）
 // 在本页里轮询本机服务 → 取任务 → 操作 DOM → 回传结果。逻辑沿用已跑通的抓取，
 // 另加：多标签身份(tabId)、当前会话标识(chatId)、以及可选的独立思考块→reasoning 拆分。
 
 const DEFAULT_BASE = "http://127.0.0.1:8766";
-const POLL_MS = 1000;
+const POLL_MS = 150;
 let BASE = DEFAULT_BASE;
 let working = false;
 
@@ -104,7 +105,7 @@ async function doAsk(task, send) {
   const start = Date.now();
   let lastText = "", lastChange = Date.now(), sentReply = "";
   while (Date.now() - start < timeoutMs) {
-    await sleep(300);
+    await sleep(POLL_MS);
     const box = lastNode();
     const nowCount = document.querySelectorAll(messagesSel).length;
     const raw = textOf(box);
@@ -167,7 +168,7 @@ async function postResult(body) {
 }
 
 async function poll() {
-  if (working) return;
+  if (!chrome.runtime?.id || working) return;
   working = true;
   try {
     const resp = await fetch(`${BASE}/poll?tab=${encodeURIComponent(getTabId())}&chat=${encodeURIComponent(getChatId())}`, { cache: "no-store" });
@@ -193,3 +194,5 @@ if (!window.__fdaWuxigptBotLoaded) {
     console.log("[content] FreeDeepseekAPI wuxigpt bridge polling", BASE);
   });
 }
+
+})();

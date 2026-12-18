@@ -3,7 +3,7 @@
   "name": "FreeDeepseekAPI WuxiGPT Bridge",
   "version": "1.0.0",
   "description": "让 FreeDeepseekAPI 的本地服务通过 HTTP 轮询驱动 wuxigpt 对话页：自动填 prompt、提交、抓取 AI 回复并回传。",
-  "permissions": ["tabs", "storage"],
+  "permissions": ["tabs", "storage", "alarms", "scripting"],
   "host_permissions": [
     "https://wuxigpt.wuxiapptec.com/*",
     "http://127.0.0.1:8766/*",
