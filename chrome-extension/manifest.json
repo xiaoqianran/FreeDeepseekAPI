@@ -1,21 +1,26 @@
 {
   "manifest_version": 3,
-  "name": "DeepSeek 登录凭证导出",
-  "version": "1.0",
-  "description": "从 cookie + localStorage 提取 DeepSeek Chat 登录凭证，供 Web API 代理使用",
-  "permissions": ["cookies", "storage"],
-  "host_permissions": ["https://chat.deepseek.com/*", "https://*.deepseek.com/*"],
-  "content_scripts": [
-    {
-      "matches": ["https://chat.deepseek.com/*"],
-      "js": ["content.js"],
-      "run_at": "document_idle"
-    }
+  "name": "FreeDeepseekAPI WuxiGPT Bridge",
+  "version": "1.0.0",
+  "description": "让 FreeDeepseekAPI 的本地服务通过 HTTP 轮询驱动 wuxigpt 对话页：自动填 prompt、提交、抓取 AI 回复并回传。",
+  "permissions": ["tabs", "storage"],
+  "host_permissions": [
+    "https://wuxigpt.wuxiapptec.com/*",
+    "http://127.0.0.1:8766/*",
+    "http://localhost:8766/*"
   ],
   "background": {
     "service_worker": "background.js"
   },
+  "content_scripts": [
+    {
+      "matches": ["https://wuxigpt.wuxiapptec.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "action": {
+    "default_title": "FreeDeepseekAPI WuxiGPT Bridge",
     "default_popup": "popup.html"
   }
 }

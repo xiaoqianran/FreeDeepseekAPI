@@ -21,8 +21,12 @@ const { spawnSync } = require('child_process');
 const { solvePOW } = require('./lib/pow');
 const { loadDotEnv } = require('./lib/env');
 
-// 真实环境变量始终优先于 .env。
+// 后端选择：deepseek（默认，直连 DeepSeek Web API）或 wuxigpt（通过浏览器插件桥接
+// 驱动已登录的 wuxigpt 对话页）。设 BACKEND=wuxigpt 即切换到 wuxigpt。
+// 先加载 .env；loadDotEnv 自身保证真实环境变量优先。
 if (require.main === module) loadDotEnv(path.join(__dirname, '.env'));
+const BACKEND = String(process.env.BACKEND || 'deepseek').toLowerCase().trim();
+const IS_WUXIGPT = BACKEND === 'wuxigpt';
 
 function envNumber(name, fallback, min = 0) {
     const raw = process.env[name];
@@ -2624,6 +2628,12 @@ const server = http.createServer(async (req, res) => {
     // 就绪探针（不同于上面的存活检查）：除非至少有
     // 一个账号现在能提供服务，否则返回 503，这样聚合器/负载均衡就不会把流量路由到冷池。
     if (req.method === 'GET' && url.pathname === '/readyz') {
+        if (IS_WUXIGPT) {
+            const status = require('./lib/wuxigpt_bridge').getBridge().status();
+            res.writeHead(status.extension_polling ? 200 : 503, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ready: status.extension_polling, backend: BACKEND }));
+            return;
+        }
         const now = Date.now();
         const ready = accounts.filter(a => a.config.token && a.config.cookie && a.cooldownUntil <= now).length;
         res.writeHead(ready > 0 ? 200 : 503, { 'Content-Type': 'application/json' });
@@ -2634,6 +2644,10 @@ const server = http.createServer(async (req, res) => {
     // 模型：OpenAI 兼容列表只暴露已验证可通过本代理工作的别名。
     if (req.method === 'GET' && url.pathname === '/v1/models') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (IS_WUXIGPT) {
+            res.end(JSON.stringify({ object: 'list', data: [{ id: 'wuxigpt', object: 'model', owned_by: 'wuxigpt' }] }));
+            return;
+        }
         res.end(JSON.stringify({ object: 'list', data: SUPPORTED_MODEL_IDS.map(id => ({ id, object: 'model', created: 1700000000, owned_by: 'deepseek-web', real_model: MODEL_CONFIGS[id].real_model, capabilities: MODEL_CONFIGS[id].capabilities })) }));
         return;
     }
@@ -2641,6 +2655,10 @@ const server = http.createServer(async (req, res) => {
     // 完整映射，包括已观察到但目前无法通过直连 API 使用的 Web 模型。
     if (req.method === 'GET' && (url.pathname === '/v1/model-capabilities' || url.pathname === '/api/model-capabilities')) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
+        if (IS_WUXIGPT) {
+            res.end(JSON.stringify({ object: 'model_capabilities', data: [{ id: 'wuxigpt', capabilities: { chat: true, streaming: true, tools: false, vision: false } }] }));
+            return;
+        }
         res.end(JSON.stringify({ object: 'model_capabilities', watermark: FORGETMEAI_WATERMARK, data: ALL_MODEL_CAPABILITIES }));
         return;
     }
@@ -2669,6 +2687,12 @@ const server = http.createServer(async (req, res) => {
     // 重置指定 agent 的会话（未指定 agent 时重置全部）
     if (req.method === 'POST' && url.pathname === '/reset-session') {
         const agentId = url.searchParams.get('agent') || 'default';
+        if (IS_WUXIGPT) {
+            require('./lib/wuxigpt_bridge').getBridge().resetAgent(agentId);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ status: 'wuxigpt_session_reset', agent: agentId }));
+            return;
+        }
         if (agentId === 'all') {
             const count = sessions.size;
             sessions.clear();
@@ -2777,17 +2801,21 @@ const server = http.createServer(async (req, res) => {
             }
             const tools = Array.isArray(params.tools) ? params.tools : [];
             const stream = params.stream === true;
-            const requestedModel = String(params.model || 'deepseek-chat').toLowerCase();
-            if (!isKnownModel(requestedModel)) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ error: { message: `未知模型：${requestedModel}`, type: 'invalid_model', supported_models: SUPPORTED_MODEL_IDS, model_capabilities_url: '/v1/model-capabilities' } }));
-                return;
-            }
-            if (!isSupportedModel(requestedModel)) {
-                const cfg = resolveModelConfig(requestedModel);
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                res.end(JSON.stringify({ error: { message: `${requestedModel} 目前不支持通过此 DeepSeek Web API 路径使用`, type: 'unsupported_model', model: requestedModel, real_model: cfg.real_model, reason: cfg.unavailable_reason, capabilities: cfg.capabilities, supported_models: SUPPORTED_MODEL_IDS } }));
-                return;
+            const requestedModel = String(params.model || (IS_WUXIGPT ? 'wuxigpt' : 'deepseek-chat')).toLowerCase();
+            // wuxigpt 后端由站点自己的模型应答，沿用 deepseek 别名表做校验没有意义，
+            // 因此在此模式下跳过 deepseek 专属的模型校验。
+            if (!IS_WUXIGPT) {
+                if (!isKnownModel(requestedModel)) {
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: { message: `未知模型：${requestedModel}`, type: 'invalid_model', supported_models: SUPPORTED_MODEL_IDS, model_capabilities_url: '/v1/model-capabilities' } }));
+                    return;
+                }
+                if (!isSupportedModel(requestedModel)) {
+                    const cfg = resolveModelConfig(requestedModel);
+                    res.writeHead(400, { 'Content-Type': 'application/json' });
+                    res.end(JSON.stringify({ error: { message: `${requestedModel} 目前不支持通过此 DeepSeek Web API 路径使用`, type: 'unsupported_model', model: requestedModel, real_model: cfg.real_model, reason: cfg.unavailable_reason, capabilities: cfg.capabilities, supported_models: SUPPORTED_MODEL_IDS } }));
+                    return;
+                }
             }
             // 使用远程 IP 做会话隔离（本地得到 'dev-agent'，外部按 IP 区分）
             const remoteAddr = req.socket.remoteAddress || 'unknown';
@@ -2806,6 +2834,7 @@ const server = http.createServer(async (req, res) => {
                 const existing = sessions.get(agentId);
                 const historyCount = existing ? existing.history.length : 0;
                 sessions.set(agentId, createSession());
+                if (IS_WUXIGPT) { require('./lib/wuxigpt_bridge').getBridge().resetAgent(agentId); }
                 console.log(`${agentTag} 已收到 /new — 会话已重置（已清除历史：${historyCount}）`);
                 const confirmation = buildTextResponse('已开始新对话。会话和历史已重置。', '/new', requestedModel);
                 sendCompletion(res, apiMode, stream, confirmation);
@@ -2820,6 +2849,72 @@ const server = http.createServer(async (req, res) => {
             const allowedToolNames = new Set(tools
                 .filter(tool => tool?.type === 'function' && tool.function?.name)
                 .map(tool => tool.function.name));
+
+            // === wuxigpt 后端（多轮 chat + 真·流式）===
+            // 直连已跑通的浏览器桥接，按 agentId 复用同一个 wuxigpt 网页会话：
+            //  - 首轮/切主/超时 → 新建对话并发送自包含完整对话（freshPrompt）；
+            //  - 同 agent 续聊 → 不新建，只发最新一条，靠页面自身记忆。
+            // stream=true 时边生成边把累计增量推给 createStreamWriter → 真·逐段流式。
+            // 跳过 DeepSeek 的账号池、PoW、SSE 解析。暂不支持工具调用（带 tools 退化为纯文本）。
+            if (IS_WUXIGPT) {
+                const { getBridge } = require('./lib/wuxigpt_bridge');
+                const bridge = getBridge();
+                try { await bridge.ensureStarted(); }
+                catch (e) {
+                    respondError(500, { message: `wuxigpt 桥接服务启动失败（端口可能已被占用）：${e.message}`, type: 'bridge_start_error' });
+                    return;
+                }
+
+                // 两种提示词：
+                //  - freshPrompt：新会话（页面没有记忆）时发送的自包含完整对话。
+                //  - continuePrompt：续聊时只发最新一条 user，交给页面自身记忆。
+                const convoText = messages
+                    .filter(m => m.role !== 'system' && m.role !== 'developer')
+                    .map(m => `${m.role === 'assistant' ? '助手' : '用户'}: ${normalizeMessageContent(m.content)}`)
+                    .join('\n');
+                const freshPrompt = [systemPrompt, convoText].filter(Boolean).join('\n\n');
+                const lastUserMsg = [...messages].reverse().find(m => m.role === 'user');
+                const continuePrompt = lastUserMsg ? normalizeMessageContent(lastUserMsg.content) : convoText;
+
+                // stream=true：先建 writer，桥接每来一段增量就 push 累计文本（内部自动 diff）。
+                // reasoning 走 source('reasoning')（仅当页面确有独立思考块、content 已拆出时才非空）。
+                let wgLive = null, wgPush = null, wgPushReason = null, wgKeep = null;
+                if (stream) {
+                    wgLive = createStreamWriter(res, apiMode, { model: requestedModel, promptTokens: estimateTokens(clientPromptText) });
+                    wgPush = wgLive.source('content');
+                    wgPushReason = wgLive.source('reasoning');
+                    wgKeep = setInterval(() => {
+                        if (Date.now() - Math.max(requestStartedAt, wgLive.lastWriteAt) >= STREAM_KEEPALIVE_MS) wgLive.keepAlive();
+                    }, 1000);
+                    wgKeep.unref();
+                }
+                console.log(`${agentTag} [wuxigpt] 请求到达（stream=${stream}，fresh上下文 ${freshPrompt.length} 字）`);
+                let result;
+                try {
+                    result = await bridge.askContinuation(agentId, {
+                        freshPrompt,
+                        continuePrompt,
+                        timeoutSec: Math.ceil(REQUEST_DEADLINE_MS / 1000),
+                        onDelta: stream ? (content, reasoning) => {
+                            if (wgPushReason && reasoning) wgPushReason(reasoning);
+                            if (wgPush && content) wgPush(content);
+                        } : null,
+                    });
+                } catch (e) {
+                    if (wgKeep) clearInterval(wgKeep);
+                    if (wgLive) wgLive.fail(502, { message: `wuxigpt 桥接失败：${e.message}`, type: 'wuxigpt_bridge_error' });
+                    else respondError(502, { message: `wuxigpt 桥接失败：${e.message}`, type: 'wuxigpt_bridge_error', ...(e.partial ? { partial: e.partial } : {}) });
+                    return;
+                }
+                if (wgKeep) clearInterval(wgKeep);
+                const { reply: wgptReply, fresh, reasoning: wgptReasoning } = result;
+
+                const wgptResponse = buildTextResponse(wgptReply, clientPromptText, requestedModel, wgptReasoning || '');
+                if (wgLive) wgLive.finish(wgptResponse);
+                else sendCompletion(res, apiMode, false, wgptResponse);
+                console.log(`${agentTag} [wuxigpt] ${stream ? '已流式发送' : '已响应'} ${apiMode}（fresh=${fresh}，reasoning=${(wgptReasoning || '').length}字，${Date.now() - requestStartedAt}ms，${wgptReply.length} 字符）`);
+                return;
+            }
 
             // stream=true：纯文本答案在 DeepSeek 还在
             // 书写时就发给客户端。有工具时，答案可能最终是
@@ -3355,7 +3450,10 @@ function printStatus() {
 }
 
 async function showStartupMenu() {
+    // wuxigpt 后端无需选择 DeepSeek 账号，直接启动；桥接在请求到来时按需就绪。
+    if (IS_WUXIGPT) return true;
     if (isTruthy(process.env.SKIP_ACCOUNT_MENU) || isTruthy(process.env.NON_INTERACTIVE)) {
+        // wuxigpt 后端走浏览器桥接，不需要 deepseek-auth.json；deepseek 后端仍强制要求。
         if (!hasAuthConfig()) loadDeepSeekConfig({ fatal: true });
         return true;
     }
@@ -3398,6 +3496,17 @@ async function main() {
     }
     const shouldStart = await showStartupMenu();
     if (!shouldStart) process.exit(0);
+    // wuxigpt 后端：开机即拉起桥接，便于插件一上来就能连上 /poll、/status 立即可用。
+    if (IS_WUXIGPT) {
+        const { getBridge, HOST: BH, PORT: BP, CHAT_URL: BU } = require('./lib/wuxigpt_bridge');
+        try {
+            await getBridge().ensureStarted();
+            console.log(`[DS-API] wuxigpt 桥接已监听 http://${BH}:${BP}（驱动 ${BU}）`);
+        } catch (e) {
+            console.error(`[DS-API] 致命错误：wuxigpt 桥接端口 ${BP} 启动失败（可能已被占用）：${e.message}`);
+            process.exit(1);
+        }
+    }
     server.on('error', (err) => {
         if (err.code === 'EADDRINUSE') console.error(`[DS-API] 致命错误：端口 ${PORT} 已被占用。请设置 PORT=<其他> 或停止另一个实例。`);
         else console.error('[DS-API] 服务器错误：', err);

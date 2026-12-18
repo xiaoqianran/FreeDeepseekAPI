@@ -1,48 +1,37 @@
 <!DOCTYPE html>
 <html>
-<head>
-  <meta charset="utf-8">
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
-    body { width: 420px; padding: 16px; background: #1a1a2e; color: #e0e0e0; font-size: 13px; }
-    h1 { font-size: 16px; margin-bottom: 4px; color: #4fc3f7; }
-    .sub { font-size: 11px; color: #888; margin-bottom: 14px; }
-    .status { padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; font-size: 12px; }
-    .status.ok { background: #1b5e2033; border: 1px solid #2e7d32; color: #66bb6a; }
-    .status.warn { background: #e6510033; border: 1px solid #e65100; color: #ff9800; }
-    .status.err { background: #b71c1c33; border: 1px solid #c62828; color: #ef5350; }
-    .btn-row { display: flex; gap: 8px; margin-bottom: 12px; }
-    .btn-row button { flex: 1; padding: 8px; border: none; border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600; }
-    .btn-primary { background: #1565c0; color: #fff; }
-    .btn-primary:hover { background: #1976d2; }
-    .btn-success { background: #2e7d32; color: #fff; }
-    .btn-success:hover { background: #388e3c; }
-    .btn-warn { background: #e65100; color: #fff; }
-    .btn-warn:hover { background: #ef6c00; }
-    .json-display { background: #0d1117; border: 1px solid #333; border-radius: 4px; padding: 8px; font-size: 10px; font-family: 'Courier New', monospace; color: #7ee787; white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow-y: auto; margin-bottom: 8px; }
-    .field label { display: block; font-size: 11px; color: #999; margin-bottom: 4px; }
-    .detail { font-size: 10px; color: #666; text-align: center; }
-  </style>
-</head>
-<body>
-  <h1>🔑 DeepSeek 登录凭证导出</h1>
-  <div class="sub">为以下项目导出登录凭证： <code>FreeDeepseekAPI</code></div>
-
-  <div id="status" class="status warn">⏳ 加载中……</div>
-
-  <div class="btn-row">
-    <button id="btnCollect" class="btn-primary">🔄 从标签页采集</button>
-    <button id="btnCopy" class="btn-success">📋 复制 JSON</button>
-    <button id="btnSave" class="btn-warn">💾 下载文件</button>
-  </div>
-
-  <div class="field">
-    <label>导出预览 → <code>deepseek-auth.json</code></label>
-    <div id="jsonPreview" class="json-display">{ }</div>
-  </div>
-
-  <div class="detail" id="detail">打开 chat.deepseek.com，然后点击“从标签页采集”</div>
-
-  <script src="popup.js"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { width: 280px; font: 13px/1.6 system-ui, sans-serif; margin: 0; padding: 12px 14px; color: #222; }
+      h3 { margin: 0 0 8px; font-size: 14px; }
+      .row { display: flex; justify-content: space-between; align-items: center; padding: 3px 0; }
+      .k { color: #666; }
+      .badge { font-weight: 600; padding: 1px 8px; border-radius: 10px; }
+      .ok { background: #e7f7e7; color: #1a7f1a; }
+      .bad { background: #fdeaea; color: #c0392b; }
+      .warn { background: #fff6e0; color: #9a6a00; }
+      .hint { margin-top: 10px; color: #888; font-size: 11px; }
+      input { width: 80px; padding: 3px 6px; }
+      button { margin-top: 8px; padding: 6px 10px; cursor: pointer; }
+      .btns { display: flex; gap: 8px; }
+    </style>
+  </head>
+  <body>
+    <h3>FreeDeepseekAPI · WuxiGPT</h3>
+    <div class="row"><span class="k">本机服务</span><span id="svc" class="badge bad">检测中…</span></div>
+    <div class="row"><span class="k">插件轮询</span><span id="poll" class="badge bad">检测中…</span></div>
+    <div class="row"><span class="k">待处理任务</span><span id="queued">-</span></div>
+    <div class="row"><span class="k">上次轮询</span><span id="ago">-</span></div>
+    <div class="row">
+      <span class="k">桥接端口</span>
+      <span><input id="port" type="number" placeholder="8766" /></span>
+    </div>
+    <div class="btns">
+      <button id="save">保存端口</button>
+      <button id="retry">刷新状态</button>
+    </div>
+    <div id="verdict" class="hint"></div>
+    <script src="popup.js"></script>
+  </body>
 </html>

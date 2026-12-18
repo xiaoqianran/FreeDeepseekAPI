@@ -773,3 +773,16 @@ FreeDeepseekAPI 是一个面向本地使用和集成的实验性 web-chat proxy�
 <p align="center">
   <strong>ForgetMeAI</strong> · <a href="https://t.me/forgetmeai">Telegram</a>
 </p>
+# WuxiGPT 浏览器桥接（可选）
+
+默认后端仍是 DeepSeek。在 PowerShell 中运行：
+
+```powershell
+$env:BACKEND = 'wuxigpt'
+npm start
+```
+
+也可在 .env 中设置 BACKEND=wuxigpt。启动后，本机 API 默认位于 127.0.0.1:9655，桥接端口为 8766。
+在 Chrome 扩展管理页加载 chrome-extension 目录，按网站正常登录 WuxiGPT 并保持对话页打开。
+客户端选择模型 wuxigpt，接口为 /v1/chat/completions。支持文本多轮和流式响应，暂不支持工具调用或图片输入。
+仅在有权使用该站点并允许自动化的环境中使用；请勿向未授权客户端暴露 API。

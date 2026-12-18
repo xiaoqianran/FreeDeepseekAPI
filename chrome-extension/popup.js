@@ -1,104 +1,46 @@
-// DeepSeek 登录凭证导出 — 弹窗脚本
+const $ = (id) => document.getElementById(id);
+function badge(el, cls, txt) { el.className = "badge " + cls; el.textContent = txt; }
 
-function $(id) { return document.getElementById(id); }
-
-const WASM_URL = 'https://fe-static.deepseek.com/chat/static/sha3_wasm_bg.7b9ca65ddd.wasm';
-
-function buildAuthJson(data) {
-  // 旧版存储数据只有两个单独的 cookie。
-  const legacyCookie = [];
-  if (data.ds_session_id) legacyCookie.push(`ds_session_id=${data.ds_session_id}`);
-  if (data.smidV2) legacyCookie.push(`smidV2=${data.smidV2}`);
-
-  return {
-    token: data.token || '',
-    hif_dliq: data.hif_dliq || '',
-    hif_leim: data.hif_leim || '',
-    cookie: data.cookie || legacyCookie.join('; '),
-    wasmUrl: WASM_URL,
-  };
+async function currentPort() {
+  const { bridgePort } = await chrome.storage.local.get(["bridgePort"]);
+  return Number(bridgePort) || 8766;
 }
 
-function getStatus(auth, data) {
-  const checks = [
-    { label: 'token', ok: !!auth.token },
-    { label: 'cookie', ok: auth.cookie.includes('=') },
-  ];
-  // hif_* 请求头对代理而言是可选的。
-  return { checks, allOk: checks.every((c) => c.ok) };
-}
-
-function render(data) {
-  const auth = buildAuthJson(data);
-  const preview = JSON.stringify(auth, null, 2);
-  $('jsonPreview').textContent = preview;
-
-  const { checks, allOk } = getStatus(auth, data);
-  const missing = checks.filter((c) => !c.ok).map((c) => c.label);
-
-  if (!data._lastUpdated) {
-    $('status').className = 'status warn';
-    $('status').textContent = '⚠️ 尚无登录凭证。在 chat.deepseek.com 页面点击“从标签页采集”';
-  } else if (allOk) {
-    $('status').className = 'status ok';
-    $('status').textContent = '✅ 已捕获 token 和 cookie — 可以导出';
-  } else {
-    $('status').className = 'status warn';
-    $('status').textContent = `⚠️ 缺失：${missing.join(', ')}`;
+async function refresh() {
+  const port = await currentPort();
+  $("port").value = port;
+  badge($("svc"), "bad", "检测中…");
+  let data;
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/status`, { cache: "no-store" });
+    data = await r.json();
+    badge($("svc"), "ok", "已连接");
+  } catch (e) {
+    badge($("svc"), "bad", "连不上");
+    $("poll").textContent = "-";
+    $("queued").textContent = "-";
+    $("ago").textContent = "-";
+    $("verdict").textContent =
+      `扩展访问不到 127.0.0.1:${port}。多为 FreeDeepseekAPI 本机服务没起，或端口不在清单 host_permissions 内` +
+      `（改端口需同步 manifest.json 并重载插件）。`;
+    return;
   }
-
-  $('detail').textContent = data._lastUpdated
-    ? `最后更新：${data._lastUpdated}`
-    : '打开 chat.deepseek.com，然后点击“从标签页采集”';
+  $("queued").textContent = data.queued ?? "-";
+  $("ago").textContent = (data.last_poll_ago_sec == null ? "从未" : data.last_poll_ago_sec + " 秒前");
+  if (data.extension_polling) {
+    badge($("poll"), "ok", "运行中");
+    $("verdict").textContent = "一切正常：wuxigpt 对话页已注入并在轮询本机服务。可在 Node 侧调用 ask()。";
+  } else {
+    badge($("poll"), "warn", "未运行");
+    $("verdict").textContent = "本机服务已连上，但对话页 content.js 没在轮询：确认已打开并登录 wuxigpt 对话页，刷新一次（F5）。";
+  }
 }
 
-function loadAuth() {
-  chrome.runtime.sendMessage({ action: 'export' }, (response) => {
-    if (response && response.success) render(response.auth);
-    else {
-      $('status').className = 'status err';
-      $('status').textContent = '❌ 读取已存储的登录凭证失败';
-    }
-  });
-}
-
-// 采集按钮 — 从当前 DeepSeek 标签页读取 cookie + localStorage
-$('btnCollect').addEventListener('click', () => {
-  $('status').className = 'status warn';
-  $('status').textContent = '⏳ 正在从 chat.deepseek.com 采集……';
-  chrome.runtime.sendMessage({ action: 'collect' }, (response) => {
-    if (response && response.success) {
-      render(response.auth);
-    } else {
-      $('status').className = 'status err';
-      $('status').textContent = '❌ ' + (response?.error || '未知错误');
-    }
-  });
+$("save").addEventListener("click", async () => {
+  const port = Number($("port").value) || 8766;
+  await chrome.storage.local.set({ bridgePort: port });
+  $("verdict").textContent = `已保存端口 ${port}。注意：manifest 的 host_permissions 目前只放行 8766，` +
+    `换端口请同步改 manifest.json 并在扩展页重载插件、刷新对话页。`;
 });
-
-// 复制 JSON 按钮
-$('btnCopy').addEventListener('click', () => {
-  const json = $('jsonPreview').textContent;
-  navigator.clipboard.writeText(json).then(() => {
-    $('btnCopy').textContent = '✅ 已复制！';
-    setTimeout(() => { $('btnCopy').textContent = '📋 复制 JSON'; }, 1500);
-  });
-});
-
-// 下载文件按钮
-$('btnSave').addEventListener('click', () => {
-  const json = $('jsonPreview').textContent;
-  const blob = new Blob([json + '\n'], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'deepseek-auth.json';
-  a.click();
-  // 同步撤销 URL 可能在下载开始前就把它取消。
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-  $('btnSave').textContent = '✅ 已保存！';
-  setTimeout(() => { $('btnSave').textContent = '💾 下载文件'; }, 1500);
-});
-
-// 初始加载
-loadAuth();
+$("retry").addEventListener("click", refresh);
+refresh();
