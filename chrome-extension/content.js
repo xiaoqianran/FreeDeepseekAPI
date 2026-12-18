@@ -72,6 +72,21 @@ function splitAnswer(box, thinkingSel) {
   return { reply, reasoning };
 }
 
+// 仅去掉独立工具代码块的界面文字。带解释的示例仍作为普通回复。
+function toolReply(box, reply) {
+  const blocks = box.querySelectorAll("pre code");
+  if (blocks.length !== 1) return reply;
+  const code = textOf(blocks[0]);
+  if (!/^\{\s*"(?:tool_calls?|function_call)"\s*:/.test(code)) return reply;
+  const index = reply.indexOf(code);
+  if (index < 0) return reply;
+  const before = reply.slice(0, index).trim();
+  const after = reply.slice(index + code.length).trim();
+  const toolbar = /^(?:json|tool_calls?|复制(?:代码)?|copy(?: code)?)$/i;
+  return [before, after].every(s => !s || s.split(/\r?\n/).every(line => toolbar.test(line.trim())))
+    ? code : reply;
+}
+
 async function doAsk(task, send) {
   const sel = task.selectors || {};
   const inputSel = sel.input || "textarea.chat-textarea";
@@ -132,7 +147,7 @@ async function doAsk(task, send) {
         }
         if (!isTransient(raw)) {
           const { reply, reasoning } = splitAnswer(box, thinkingSel);
-          if (!isTransient(reply)) return send({ ok: true, done: true, reply, reasoning, chatId: getChatId() });
+          if (!isTransient(reply)) return send({ ok: true, done: true, reply: task.tools ? toolReply(box, reply) : reply, reasoning, chatId: getChatId() });
         }
       }
     }

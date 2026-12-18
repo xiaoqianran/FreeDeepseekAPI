@@ -127,6 +127,20 @@ no_key 仅适用于未启用鉴权的本机代理。启用鉴权时请使用代�
 - 请为不同对话提供独立的 x-agent-session 或 session_id，并携带完整对话历史及调用 ID。切换网页或重建会话时依靠客户端历史恢复，不支持仅通过 previous_response_id 找回历史。
 - 提示词、工具定义和工具结果会发送给 WuxiGPT 网页。请先用无敏感信息的测试目录验证读取文件和回传结果，不要在要求数据完全离线的场景中使用。
 
+### 官方 Pi Coding Agent 多轮 Mock
+
+使用官方完整 CLI（不是单独的 Agent Core）验证工具执行和多轮结果回传。Mock 只模拟 WuxiGPT 网页输出，Pi 使用真实内置 read 工具读取临时文件；不会请求真实 WuxiGPT，也不会修改项目依赖。
+
+PowerShell：
+
+    $piRoot = Join-Path $env:TEMP "pi-official-mock"
+    npm install --prefix $piRoot --ignore-scripts @earendil-works/pi-coding-agent@1.10.0
+    node scripts/mock-pi.mjs $piRoot
+
+分别验证 openai-responses 和 openai-completions：每种协议连续调用 read 两次，检查第一份文件结果是否进入第二轮提示词、第二份结果是否进入第三轮，并核对最终答案。
+
+成功时会输出 PASS openai-responses 和 PASS openai-completions。这属于官方 Pi CLI + 本地 Mock 网页的端到端验证，不替代真实网页联调。
+
 **参考项目**　WuxiGPT 的 Pi 接入、增量消息处理、工具调用解析与异常恢复设计参考了 [panprofit/ds-api-proxy](https://github.com/panprofit/ds-api-proxy)。本项目沿用自己的 Chrome 插件桥接和协议转换实现。
 
 ### 可选：DeepSeek 直连
