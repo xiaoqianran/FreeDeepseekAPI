@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+process.env.BACKEND = 'deepseek';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 

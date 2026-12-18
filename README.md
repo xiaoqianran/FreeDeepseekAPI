@@ -1,7 +1,7 @@
 # FreeDeepseekAPI
 
 <p align="center">
-  <strong>面向 DeepSeek Web Chat 的本地 OpenAI 兼容 API 代理</strong>
+  <strong>默认使用 WuxiGPT Chrome 插件桥接的本地 OpenAI 兼容 API 代理</strong>
 </p>
 
 <p align="center">
@@ -20,9 +20,9 @@
   <a href="#-open-webui">Open WebUI</a>
 </p>
 
-FreeDeepseekAPI 为 **DeepSeek Web Chat**（`chat.deepseek.com`）启动一个本地 API 服务器，让你把 DeepSeek Web 接入 Open WebUI、LiteLLM、Hermes、Claude Code、OpenAI SDK 风格的客户端以及其他 OpenAI 兼容工具。
+FreeDeepseekAPI 默认通过 **WuxiGPT Chrome 插件**提供本地 OpenAI 兼容 API；也可显式设置 `BACKEND=deepseek` 直连 DeepSeek Web Chat。下方 DeepSeek 专属授权、模型、工具调用、图片和无头部署说明仅适用于该可选模式。
 
-本项目通过一个独立的 Chrome Profile，使用你平常登录的 DeepSeek 账号。本地服务器接收 API 请求，再通过保存下来的浏览器会话自行访问 DeepSeek Web。
+DeepSeek 直连模式通过独立 Chrome Profile 获取登录凭证；默认 WuxiGPT 模式不读取这些凭证，仅通过已登录网页的插件桥接。
 
 > ⚠️ 这是一个实验性的 web-chat 代理。DeepSeek 可能随时更改其内部 Web API 且不另行通知。生产场景请优先使用 DeepSeek 官方付费 API，更可靠。
 
@@ -88,6 +88,18 @@ ForgetMeAI: https://t.me/forgetmeai
 
 ## ⚡ 快速开始
 
+默认 WuxiGPT：在 Chrome 扩展管理页加载本项目的 `chrome-extension` 目录，正常登录 WuxiGPT 并保持对话页打开，然后在项目目录运行：
+
+```bash
+npm start
+```
+
+无需 DeepSeek 授权或启动菜单。API 地址为 `http://127.0.0.1:9655/v1`，模型为 `wuxigpt`，桥接端口为 8766。支持文本多轮和流式回复，暂不支持工具调用或图片输入。
+
+### 可选：DeepSeek 直连
+
+如需使用下面的 DeepSeek 专属说明，请先在 `.env` 中设置 `BACKEND=deepseek`（Windows PowerShell 也可使用 `$env:BACKEND = 'deepseek'`）。
+
 ```bash
 git clone https://github.com/ForgetMeAI/FreeDeepseekAPI.git
 cd FreeDeepseekAPI
@@ -152,9 +164,12 @@ HOST=0.0.0.0 PROXY_API_KEY='replace-with-a-long-random-value' npm start
 
 ## 🪟 Windows 启动
 
+默认 WuxiGPT 按快速开始操作。以下为 DeepSeek 直连模式：
+
 ```powershell
 git clone https://github.com/ForgetMeAI/FreeDeepseekAPI.git
 cd FreeDeepseekAPI
+$env:BACKEND = 'deepseek'
 npm run auth
 npm start
 ```
@@ -172,11 +187,13 @@ npm run auth
 
 ## 🐧 Linux / Chromium 启动
 
+以下为 DeepSeek 直连模式：
+
 ```bash
 git clone https://github.com/ForgetMeAI/FreeDeepseekAPI.git
 cd FreeDeepseekAPI
 CHROME_PATH=$(which chromium) npm run auth
-npm start
+BACKEND=deepseek npm start
 ```
 
 如果 Chromium 的命令名不同：
@@ -216,7 +233,7 @@ npm run doctor -- --offline
 4. 以非交互方式启动 proxy：
 
 ```bash
-NON_INTERACTIVE=1 npm start
+BACKEND=deepseek NON_INTERACTIVE=1 npm start
 ```
 
 除了现成的 `deepseek-auth.json`，也可以导入浏览器导出的 cookie 文件：
@@ -773,16 +790,15 @@ FreeDeepseekAPI 是一个面向本地使用和集成的实验性 web-chat proxy�
 <p align="center">
   <strong>ForgetMeAI</strong> · <a href="https://t.me/forgetmeai">Telegram</a>
 </p>
-# WuxiGPT 浏览器桥接（可选）
+# WuxiGPT 浏览器桥接（默认）
 
-默认后端仍是 DeepSeek。在 PowerShell 中运行：
+默认后端为 WuxiGPT。在 PowerShell 中运行：
 
 ```powershell
-$env:BACKEND = 'wuxigpt'
 npm start
 ```
 
-也可在 .env 中设置 BACKEND=wuxigpt。启动后，本机 API 默认位于 127.0.0.1:9655，桥接端口为 8766。
+无需设置 BACKEND；如要改用 DeepSeek，设置 BACKEND=deepseek。启动后，本机 API 默认位于 127.0.0.1:9655，桥接端口为 8766。
 在 Chrome 扩展管理页加载 chrome-extension 目录，按网站正常登录 WuxiGPT 并保持对话页打开。
 客户端选择模型 wuxigpt，接口为 /v1/chat/completions。支持文本多轮和流式响应，暂不支持工具调用或图片输入。
 仅在有权使用该站点并允许自动化的环境中使用；请勿向未授权客户端暴露 API。

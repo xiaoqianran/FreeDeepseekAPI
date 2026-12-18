@@ -1,6 +1,7 @@
 FROM docker.io/library/node:22-alpine
 
 ENV NODE_ENV=production \
+    BACKEND=deepseek \
     HOST=0.0.0.0 \
     PORT=9655 \
     NON_INTERACTIVE=1 \

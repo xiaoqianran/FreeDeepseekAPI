@@ -45,8 +45,8 @@ test('WuxiGPT 桥接：轮询、增量、续聊、跨 agent 隔离、重置、�
     assert.equal((await fetch(base + '/status').then(r => r.json())).extension_polling, true);
 });
 
-test('WuxiGPT API：模型发现、非流式与 SSE 补全', async t => {
-    process.env.BACKEND = 'wuxigpt';
+test('WuxiGPT 默认后端：模型发现、非流式与 SSE 补全', async t => {
+    delete process.env.BACKEND;
     const { server } = require('../server').__test;
     const { getBridge } = require('../lib/wuxigpt_bridge');
     const bridge = getBridge();

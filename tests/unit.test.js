@@ -6,6 +6,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const ROOT = path.resolve(__dirname, '..');
+process.env.BACKEND = 'deepseek';
 const serverInternals = require('../server.js').__test;
 
 function tmpdir() {

@@ -11,6 +11,7 @@ User=freedeepseek
 Group=freedeepseek
 WorkingDirectory=/opt/FreeDeepseekAPI
 Environment=NODE_ENV=production
+Environment=BACKEND=deepseek
 Environment=NON_INTERACTIVE=1
 Environment=HOST=127.0.0.1
 Environment=PORT=9655

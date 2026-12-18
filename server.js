@@ -21,11 +21,11 @@ const { spawnSync } = require('child_process');
 const { solvePOW } = require('./lib/pow');
 const { loadDotEnv } = require('./lib/env');
 
-// 后端选择：deepseek（默认，直连 DeepSeek Web API）或 wuxigpt（通过浏览器插件桥接
-// 驱动已登录的 wuxigpt 对话页）。设 BACKEND=wuxigpt 即切换到 wuxigpt。
+// 后端选择：wuxigpt（默认，通过浏览器插件桥接已登录的对话页）
+// 或 deepseek（直连 DeepSeek Web API）。设 BACKEND=deepseek 即切换。
 // 先加载 .env；loadDotEnv 自身保证真实环境变量优先。
 if (require.main === module) loadDotEnv(path.join(__dirname, '.env'));
-const BACKEND = String(process.env.BACKEND || 'deepseek').toLowerCase().trim();
+const BACKEND = String(process.env.BACKEND || '').toLowerCase().trim() || 'wuxigpt';
 const IS_WUXIGPT = BACKEND === 'wuxigpt';
 
 function envNumber(name, fallback, min = 0) {
@@ -184,7 +184,7 @@ function printBanner() {
 ██      ██   ██ ██      ██      ██   ██ ██      ██      ██      ██  ██
 ██      ██   ██ ███████ ███████ ██████  ███████ ███████ ███████ ██   ██
 
-   FreeDeepseekAPI — DeepSeek Web Chat 的 API 代理
+   FreeDeepseekAPI — 后端：${BACKEND}
    ${formatWatermark()}
 `);
 }
@@ -481,7 +481,7 @@ async function readDeepSeekJsonResponse(resp, label, account) {
     if (!resp.ok) markAccountFailure(account, resp.status, label);
     return { json, text };
 }
-if (require.main === module) {
+if (require.main === module && !IS_WUXIGPT) {
     loadDeepSeekConfig({ fatal: false });
 }
 
