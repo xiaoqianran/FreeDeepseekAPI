@@ -1042,8 +1042,7 @@ function formatToolDefinitions(tools, parallel = false, web = false) {
         }
     }
     text += '\n--- END TOOL REQUEST SYSTEM ---\n';
-    text += web ? '\nFor JSON calls follow the rules above. Explicit alternative formats below are also allowed.' :
-        `\nREMEMBER: Request a tool only with ${TOOL_CALL_FORMAT}. Never simulate results.`;
+    text += `\nREMEMBER: Request a tool only with ${TOOL_CALL_FORMAT}. Never simulate results.`;
     return text;
 }
 
@@ -1202,6 +1201,53 @@ function parseJsonLenient(raw) {
     }
     if (error) throw error;
     return parsed;
+}
+
+// wuxigpt 页面模型会混合两种引号：弯引号 “ ” 做 JSON 结构，
+// ASCII 直引号做字符串内容（如 python -c "..."），且字符串里
+// 可能有原始换行。本修复把弯引号视为结构边界，内嵌直引号
+// 自动转义，字符串内的原始换行/制表符转义，产出一个可解析 JSON。
+function repairLooseQuotes(raw) {
+    const text = String(raw || '');
+    let out = '';
+    let inString = false;
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (c === '“' || c === '”' || c === '＂') {
+            out += '"';
+            inString = !inString;
+            continue;
+        }
+        if (!inString) {
+            if (c === '"') { out += '"'; inString = true; }
+            else out += c;
+            continue;
+        }
+        // 字符串内部
+        if (c === '\\') { out += c + (text[i + 1] ?? ''); i++; continue; }
+        if (c === '"') {
+            // 内嵌直引号一律是内容（如 python 列表 ["序号", ...]），
+            // 不能用「后面跟 , : } ]」来猜结束——嵌在命令里的代码
+            // 满是这种组合。结构只靠弯引号开闭。
+            out += '\\"';
+            continue;
+        }
+        if (c === '\n') { out += '\\n'; continue; }
+        if (c === '\r') { out += '\\r'; continue; }
+        if (c === '\t') { out += '\\t'; continue; }
+        out += c;
+    }
+    return out;
+}
+
+// 先按原样宽松解析；失败时用宽松引号修复重试（wuxigpt 工具回复专用）。
+function parseLooseJson(raw) {
+    try { return parseJsonLenient(raw); }
+    catch (e) {
+        const fixed = repairLooseQuotes(raw);
+        if (fixed === String(raw || '')) throw e;
+        return parseJsonLenient(fixed);
+    }
 }
 
 function buildToolCall(name, args = {}) {
@@ -1601,6 +1647,42 @@ function parseToolCall(text) {
 
     console.log(`[parseToolCall] 未匹配到工具调用, 文本长度 ${text.length} 字符`);
     return null;
+}
+
+// wuxigpt 宽松兜底：网页模型常把工具调用 JSON 混在说明文字里，
+// 严格版 parseReply 只认「整条回复恰好是 JSON」会漏掉这些。
+// 这里复用顶层信封扫描（外语围栏已剔除，文档示例不执行），
+// 并按本轮 policy 的 schema 逐个校验，通过才采纳。
+function extractInlineToolCalls(text, rules, argsValid) {
+    if (!rules.schemas.size) return [];
+    const scan = stripForeignCodeFences(String(text || '')).replace(/[“”＂]/g, '"').replace(/[‘’＇]/g, "'");
+    // 讲解/文档语境里的信封是示例，绝不执行；只有当回复看起来是
+    // 模型本意要调用工具（JSON 前后只有普通过渡语）时才抽取。
+    if (/\b(?:for example|e\.?g\.|example[:：])|示例|例如|比如|举例/i.test(scan)) return [];
+    const calls = [];
+    for (const rawJson of extractBalancedJsonObjects(scan, MAX_TOOL_JSON_CANDIDATES, o => TOOL_ENVELOPE_KEY_RE.test(o))) {
+        let obj;
+        try {
+            obj = parseJsonLenient(rawJson);
+        } catch {
+            // 弯引号/内嵌直引号/原始换行宽松修复后重试。
+            const norm = repairLooseQuotes(rawJson);
+            if (norm === rawJson) continue;
+            try { obj = parseJsonLenient(norm); } catch { continue; }
+        }
+        const singles = Array.isArray(obj.tool_calls)
+            ? obj.tool_calls.map(item => coerceToolCallObject({ tool_call: item }))
+            : [coerceToolCallObject(obj)];
+        for (const tc of singles) {
+            if (!tc || !rules.schemas.has(tc.name)) continue;
+            let args;
+            try { args = JSON.parse(tc.arguments); } catch { continue; }
+            if (!argsValid(args, rules.schemas.get(tc.name))) continue;
+            calls.push(tc);
+            if (!rules.parallel || calls.length >= 32) return calls;
+        }
+    }
+    return calls;
 }
 
 /**
@@ -2304,8 +2386,16 @@ function extractScreenshotPaths(messages) {
         if (!content) continue;
         if (msg.role === 'tool') {
             // screenshot_path/path 字段直接来自 browser_vision。
-            const pngMatch = content.match(/["'](screenshot_path|path)["']\s*:\s*["']([^"']+\.(?:png|jpg|jpeg|webp|gif))["']/i);
-            if (pngMatch && pngMatch[2].startsWith('/')) addPath(pngMatch[2]);
+            // JSON 中的 Windows 路径会转义反斜杠，须先解析再判断。
+            try {
+                const payload = JSON.parse(content);
+                const imagePath = payload?.screenshot_path ?? payload?.path;
+                if (typeof imagePath === 'string' && /\.(?:png|jpg|jpeg|webp|gif)$/i.test(imagePath) &&
+                    path.isAbsolute(imagePath)) addPath(imagePath);
+            } catch (e) {
+                const pngMatch = content.match(/["'](screenshot_path|path)["']\s*:\s*["']([^"']+\.(?:png|jpg|jpeg|webp|gif))["']/i);
+                if (pngMatch && path.isAbsolute(pngMatch[2])) addPath(pngMatch[2]);
+            }
             for (const tag of content.match(/MEDIA:(\S+)/g) || []) addPath(tag.replace(/^MEDIA:/, ''));
         }
         if (msg.role === 'user' || msg.role === 'assistant') {
@@ -2845,7 +2935,7 @@ const server = http.createServer(async (req, res) => {
             }
 
             if (IS_WUXIGPT) {
-                const { policy, parseReply } = require('./lib/tool_calls');
+                const { policy, parseReply, valid } = require('./lib/tool_calls');
                 let rules;
                 try { rules = policy(params, tools); }
                 catch (e) { return respondError(400, { type: 'invalid_request_error', message: e.message }); }
@@ -2898,16 +2988,20 @@ const server = http.createServer(async (req, res) => {
                         if (remaining <= 0) throw Error('请求超时');
                         const result = await bridge.askContinuation(agentId, {
                             freshPrompt: attempt ? appendPromptInstruction(freshPrompt,
-                                'Invalid or incomplete call. Retry with one shorter, complete call using the declared JSON or raw_tool format. Do not omit closing delimiters. ' + rules.instruction) : freshPrompt,
+                                'Invalid format. Use only declared tools and complete JSON arguments. ' + rules.instruction) : freshPrompt,
                             plan: attempt ? () => null : plan, turn, tools: enabled, signal: requestAbort.signal,
                             timeoutSec: Math.ceil(remaining / 1000),
                             onDelta: push ? (body, reasoning) => { if (reasoning) think(reasoning); if (body) push(body); } : null,
                         });
                         if (clientGone) return;
                         let calls;
+                        let threw = false;
                         try {
-                            calls = parseReply(result.reply, rules, { parseJsonLenient, coerceToolCallObject, parseToolCall, looksLikeToolCallMarkup });
-                        } catch {
+                            calls = parseReply(result.reply, rules, { parseJsonLenient: parseLooseJson, coerceToolCallObject, parseToolCall, looksLikeToolCallMarkup });
+                        } catch { threw = true; calls = []; }
+                        // 兜底：模型本意是调用工具，但把 JSON 混在了普通过渡语里。
+                        if (!calls.length && !threw) calls = extractInlineToolCalls(result.reply, rules, valid);
+                        if (!calls.length && threw) {
                             if (!attempt) continue;
                             return respondError(502, { type: 'malformed_tool_call', message: '工具调用校验失败，已重试一次' });
                         }
